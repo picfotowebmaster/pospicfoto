@@ -205,13 +205,37 @@ describe("crearPedido", () => {
     await expect(crearPedido(mockDraft, "cajero-1")).rejects.toThrow("Marca o sucursal no encontrada");
   });
 
-  it("lanza error si RPC falla", async () => {
-    mockFrom((table: string) => {
-      if (table === "marcas") return qb("single", { codigo: "PIC" }) as ReturnType<typeof supabase.from>;
-      return qb("single", { codigo: "PAL" }) as ReturnType<typeof supabase.from>;
+  it("deja que la base asigne el folio sin consumirlo antes", async () => {
+    const pedidosBuilder = qb("single", {
+      id: "p1",
+      numero_pedido: "PIC-PAL-00042",
     });
-    vi.mocked(supabase.rpc).mockResolvedValue({ data: null, error: new Error("RPC error") });
-    await expect(crearPedido(mockDraft, "cajero-1")).rejects.toThrow("RPC error");
+
+    mockFrom((table: string) => {
+      if (table === "marcas")
+        return qb("single", { codigo: "PIC" }) as ReturnType<typeof supabase.from>;
+      if (table === "sucursales")
+        return qb("single", { codigo: "PAL" }) as ReturnType<typeof supabase.from>;
+      if (table === "pedidos")
+        return pedidosBuilder as ReturnType<typeof supabase.from>;
+      return qb(null, null) as ReturnType<typeof supabase.from>;
+    });
+
+    await crearPedido(mockDraft, "cajero-1");
+
+    const llamadasInsert = (
+      pedidosBuilder.insert as unknown as { mock: { calls: unknown[][] } }
+    ).mock.calls;
+    const insertArg = llamadasInsert[0][0] as Record<string, unknown>;
+
+    expect(insertArg).not.toHaveProperty("numero_pedido");
+    const llamadasRpc = vi.mocked(supabase.rpc).mock.calls as unknown as [
+      string,
+      unknown,
+    ][];
+    expect(
+      llamadasRpc.some(([fn]) => fn === "generar_numero_pedido"),
+    ).toBe(false);
   });
 
   it("deriva marca, sucursal y entidad emisora desde la entidad asignada", async () => {
@@ -271,7 +295,7 @@ describe("crearPedido", () => {
 describe("crearPedidoAgrupado", () => {
   beforeEach(() => vi.clearAllMocks());
 
-  it("usa un folio de venta propio y un número de pedido por ruta", async () => {
+  it("usa un folio de venta propio y deja que la base asigne el número por ruta", async () => {
     let insertos = 0;
     const numeros = ["PIC-CUB-01000", "PIC-CUB-01001"];
 
@@ -291,17 +315,9 @@ describe("crearPedidoAgrupado", () => {
       return qb(null, null) as ReturnType<typeof supabase.from>;
     });
 
-    let siguientePedido = 1000;
-    vi.mocked(supabase.rpc).mockImplementation(((
-      fn: string,
-    ) => {
+    vi.mocked(supabase.rpc).mockImplementation(((fn: string) => {
       if (fn === "generar_folio_venta") {
         return Promise.resolve({ data: "VTA-PIC-CUB-00001", error: null });
-      }
-      if (fn === "generar_numero_pedido") {
-        const data = `PIC-CUB-0${siguientePedido}`;
-        siguientePedido += 1;
-        return Promise.resolve({ data, error: null });
       }
       return Promise.resolve({ data: null, error: null });
     }) as never);
@@ -342,7 +358,7 @@ describe("crearPedidoAgrupado", () => {
     );
 
     expect(resultado.facturaNumero).toBe("VTA-PIC-CUB-00001");
-    expect(resultado.pedidoIds).toHaveLength(2);
+    expect(resultado.pedidoIds).toEqual(["p1", "p2"]);
 
     const llamadas = vi.mocked(supabase.rpc).mock.calls as unknown as [
       string,
@@ -361,13 +377,82 @@ describe("crearPedidoAgrupado", () => {
         { marca_codigo: "PIC", sucursal_codigo: "CUB" },
       ],
     ]);
-    expect(numerosPedido).toHaveLength(2);
-    for (const llamada of numerosPedido) {
-      expect(llamada[1]).toEqual({
-        marca_codigo: "PIC",
-        sucursal_codigo: "CUB",
-      });
-    }
+    expect(numerosPedido).toHaveLength(0);
+  });
+
+  it("limpia subpedidos parciales por VTA si falla una ruta", async () => {
+    let insertos = 0;
+
+    mockFrom((table: string) => {
+      if (table === "marcas")
+        return qb("single", { codigo: "PIC" }) as ReturnType<typeof supabase.from>;
+      if (table === "sucursales")
+        return qb("single", { codigo: "CUB" }) as ReturnType<typeof supabase.from>;
+      if (table === "pedidos") {
+        insertos += 1;
+        if (insertos === 1) {
+          return qb("single", {
+            id: "p1",
+            numero_pedido: "PIC-CUB-01000",
+          }) as ReturnType<typeof supabase.from>;
+        }
+        return qb("single", null, new Error("Insert error")) as ReturnType<
+          typeof supabase.from
+        >;
+      }
+      return qb(null, null) as ReturnType<typeof supabase.from>;
+    });
+
+    vi.mocked(supabase.rpc).mockImplementation(((fn: string) => {
+      if (fn === "generar_folio_venta") {
+        return Promise.resolve({ data: "VTA-PIC-CUB-00001", error: null });
+      }
+      if (fn === "descartar_pedidos_parciales") {
+        return Promise.resolve({ data: 1, error: null });
+      }
+      return Promise.resolve({ data: null, error: null });
+    }) as never);
+
+    await expect(
+      crearPedidoAgrupado(
+        {
+          cliente_nombre: "Ana",
+          cliente_telefono: "5551234567",
+          fecha_entrega: "2026-12-01",
+          hora_entrega: "10:00",
+          requiere_correccion: false,
+          lineas: [
+            {
+              id: "l1",
+              producto_nombre: "Foto 4x6",
+              cantidad: 1,
+              precio_unitario: 100,
+              atributos: {},
+              ruta: "R1",
+            },
+            {
+              id: "l2",
+              producto_nombre: "Marco 8x10",
+              cantidad: 1,
+              precio_unitario: 200,
+              atributos: {},
+              ruta: "R2",
+            },
+          ],
+          subtotal: 300,
+          anticipo: 100,
+          total: 300,
+          metodo_pago: "Efectivo",
+          sucursal_id: "s1",
+          marca_id: "m1",
+        },
+        "cajero-1",
+      ),
+    ).rejects.toThrow("Insert error");
+
+    expect(supabase.rpc).toHaveBeenCalledWith("descartar_pedidos_parciales", {
+      p_factura_numero: "VTA-PIC-CUB-00001",
+    });
   });
 });
 
@@ -626,20 +711,79 @@ describe("listarPedidos", () => {
 });
 
 describe("actualizarPedido", () => {
-  it("reemplaza lineas", async () => {
-    mockFrom((table: string) => {
-      if (table === "pedidos") return qb("eq", null) as ReturnType<typeof supabase.from>;
-      if (table === "detalle_pedidos") return qb("eq", null) as ReturnType<typeof supabase.from>;
-      return qb(null, null) as ReturnType<typeof supabase.from>;
-    });
+  beforeEach(() => vi.clearAllMocks());
+
+  it("guarda encabezado y líneas en una sola llamada al RPC", async () => {
+    vi.mocked(supabase.rpc).mockResolvedValue({
+      data: { ok: true },
+      error: null,
+    } as never);
 
     await actualizarPedido("p1", {
-      cliente_nombre: "Updated", fecha_entrega: "2026-08-01", hora_entrega: "10:00",
-      requiere_correccion: true, subtotal: 200, anticipo: 140, total: 200,
-      metodo_pago: "Tarjeta", ruta: "R2",
-      lineas: [{ id: "l1", producto_nombre: "P", cantidad: 1, precio_unitario: 200, atributos: {}, ruta: "R2" }],
+      cliente_nombre: "Updated",
+      fecha_entrega: "2026-08-01",
+      hora_entrega: "10:00",
+      requiere_correccion: true,
+      subtotal: 200,
+      anticipo: 140,
+      total: 200,
+      metodo_pago: "Tarjeta",
+      ruta: "R2",
+      lineas: [
+        {
+          id: "l1",
+          producto_nombre: "P",
+          cantidad: 2,
+          precio_unitario: 100,
+          atributos: { Color: "Negro" },
+          ruta: "R2",
+          categoria_id: "c1",
+          producto_id: "prod-1",
+        },
+      ],
     });
-    expect(supabase.from).toHaveBeenCalled();
+
+    expect(supabase.rpc).toHaveBeenCalledWith("actualizar_pedido", {
+      p_pedido_id: "p1",
+      p_pedido: expect.objectContaining({
+        cliente_nombre: "Updated",
+        anticipo: 140,
+        metodo_pago: "Tarjeta",
+        ruta: "R2",
+      }),
+      p_lineas: [
+        expect.objectContaining({
+          producto_nombre: "P",
+          cantidad: 2,
+          precio_unitario: 100,
+          atributos: { Color: "Negro" },
+          categoria_id: "c1",
+          producto_id: "prod-1",
+        }),
+      ],
+    });
+  });
+
+  it("propaga el error del RPC (por ejemplo, permisos)", async () => {
+    vi.mocked(supabase.rpc).mockResolvedValue({
+      data: null,
+      error: new Error("permission denied for table detalle_pedidos"),
+    } as never);
+
+    await expect(
+      actualizarPedido("p1", {
+        cliente_nombre: "Updated",
+        fecha_entrega: "2026-08-01",
+        hora_entrega: "10:00",
+        requiere_correccion: false,
+        subtotal: 200,
+        anticipo: 0,
+        total: 200,
+        metodo_pago: "Efectivo",
+        ruta: "R1",
+        lineas: [],
+      }),
+    ).rejects.toThrow("permission denied");
   });
 });
 

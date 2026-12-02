@@ -232,20 +232,12 @@ export async function crearPedido(draft: PedidoDraft, cajeroId: string): Promise
     }
   }
 
-  const { data: numData, error: numErr } = await supabase
-    .rpc("generar_numero_pedido", {
-      marca_codigo: entidad.marcaCodigo,
-      sucursal_codigo: entidad.sucursalCodigo,
-    });
-
-  if (numErr) throw numErr;
-
   const pagosAnticipo = pagosParaAnticipo(draft);
   const metodoPagoPrincipal = resumenMetodoPago(pagosAnticipo, draft.metodo_pago);
   const anticipoFinal =
     pagosAnticipo.length > 0 ? sumarPagos(pagosAnticipo) : draft.anticipo;
 
-  const { data: pedido, error: pedidoErr } = await supabase
+  const { data: pedidoInsertado, error: pedidoErr } = await supabase
     .from("pedidos")
     .insert({
       cajero_id: cajeroId,
@@ -276,12 +268,36 @@ export async function crearPedido(draft: PedidoDraft, cajeroId: string): Promise
       sucursal_id: entidad.sucursalId,
       marca_id: entidad.marcaId,
       entidad_emisora_id: entidad.entidadEmisoraId,
-      numero_pedido: numData,
     })
     .select()
     .single();
 
   if (pedidoErr) throw pedidoErr;
+
+  let pedido = pedidoInsertado;
+
+  // Compatibilidad mientras la migración 097 no esté aplicada: si el
+  // trigger no asignó folio, se solicita y se actualiza el pedido.
+  if (!pedido.numero_pedido) {
+    const { data: numData, error: numErr } = await supabase.rpc(
+      "generar_numero_pedido",
+      {
+        marca_codigo: entidad.marcaCodigo,
+        sucursal_codigo: entidad.sucursalCodigo,
+      },
+    );
+
+    if (numErr) throw numErr;
+
+    const { error: updateErr } = await supabase
+      .from("pedidos")
+      .update({ numero_pedido: numData })
+      .eq("id", pedido.id);
+
+    if (updateErr) throw updateErr;
+
+    pedido = { ...pedido, numero_pedido: numData };
+  }
 
   await insertarPagosPedido(pedido.id, "anticipo", pagosAnticipo, cajeroId);
 
@@ -363,17 +379,9 @@ async function insertarSubPedido(
   facturaNumero: string,
   pagosAnticipo: PagoDraft[],
 ): Promise<string> {
-  const { data: numData, error: numErr } = await supabase
-    .rpc("generar_numero_pedido", {
-      marca_codigo: marcaCodigo,
-      sucursal_codigo: sucursalCodigo,
-    });
-
-  if (numErr) throw numErr;
-
   const metodoPagoPrincipal = resumenMetodoPago(pagosAnticipo, draft.metodo_pago);
 
-  const { data: pedido, error: pedidoErr } = await supabase
+  const { data: pedidoInsertado, error: pedidoErr } = await supabase
     .from("pedidos")
     .insert({
       cajero_id: cajeroId,
@@ -404,13 +412,36 @@ async function insertarSubPedido(
       sucursal_id: draft.sucursal_id,
       marca_id: draft.marca_id,
       entidad_emisora_id: draft.entidad_emisora_id || null,
-      numero_pedido: numData,
       factura_numero: facturaNumero,
     })
     .select()
     .single();
 
   if (pedidoErr) throw pedidoErr;
+
+  let pedido = pedidoInsertado;
+
+  // Compatibilidad mientras la migración 097 no esté aplicada.
+  if (!pedido.numero_pedido) {
+    const { data: numData, error: numErr } = await supabase.rpc(
+      "generar_numero_pedido",
+      {
+        marca_codigo: marcaCodigo,
+        sucursal_codigo: sucursalCodigo,
+      },
+    );
+
+    if (numErr) throw numErr;
+
+    const { error: updateErr } = await supabase
+      .from("pedidos")
+      .update({ numero_pedido: numData })
+      .eq("id", pedido.id);
+
+    if (updateErr) throw updateErr;
+
+    pedido = { ...pedido, numero_pedido: numData };
+  }
 
   await insertarPagosPedido(pedido.id, "anticipo", pagosAnticipo, cajeroId);
 
@@ -455,7 +486,7 @@ async function insertarSubPedido(
     console.error("No se pudo guardar el cliente del pedido", error),
   );
 
-  return pedido.numero_pedido;
+  return pedido.id;
 }
 
 export interface DraftAgrupado extends DatosFiscalesPedido {
@@ -551,46 +582,82 @@ export async function crearPedidoAgrupado(draft: DraftAgrupado, cajeroId: string
     factores,
   );
 
-  for (let index = 0; index < rutas.length; index++) {
-    const ruta = rutas[index];
-    const lineasRuta = groups[ruta];
-    const factor = factores[index];
-    const pagosRuta = pagosPorRuta[index];
-    const anticipoRuta = sumarPagos(pagosRuta);
+  try {
+    for (let index = 0; index < rutas.length; index++) {
+      const ruta = rutas[index];
+      const lineasRuta = groups[ruta];
+      const factor = factores[index];
+      const pagosRuta = pagosPorRuta[index];
+      const anticipoRuta = sumarPagos(pagosRuta);
 
-    const pedidoId = await insertarSubPedido(
-      cajeroId,
-      entidad.marcaCodigo,
-      entidad.sucursalCodigo,
-      {
-        cliente_nombre: draft.cliente_nombre,
-        cliente_telefono: draft.cliente_telefono,
-        cliente_email: draft.cliente_email,
-        fecha_recepcion: draft.fecha_recepcion,
-        hora_recepcion: draft.hora_recepcion,
-        requiere_factura: draft.requiere_factura,
-        cliente_rfc: draft.cliente_rfc,
-        cliente_razon_social: draft.cliente_razon_social,
-        cliente_regimen_fiscal: draft.cliente_regimen_fiscal,
-        cliente_uso_cfdi: draft.cliente_uso_cfdi,
-        cliente_cp_fiscal: draft.cliente_cp_fiscal,
-        fecha_entrega: draft.fecha_entrega,
-        hora_entrega: draft.hora_entrega,
-        requiere_correccion: draft.requiere_correccion,
-        metodo_pago: draft.metodo_pago,
-        ruta: ruta as RutaProduccion,
-        sucursal_id: entidad.sucursalId,
-        marca_id: entidad.marcaId,
-        entidad_emisora_id: entidad.entidadEmisoraId,
-        subtotal: Math.round(draft.subtotal * factor * 100) / 100,
-        anticipo: anticipoRuta,
-        total: Math.round(draft.total * factor * 100) / 100,
-      },
-      lineasRuta,
-      facturaNumero,
-      pagosRuta,
-    );
-    pedidoIds.push(pedidoId);
+      const pedidoId = await insertarSubPedido(
+        cajeroId,
+        entidad.marcaCodigo,
+        entidad.sucursalCodigo,
+        {
+          cliente_nombre: draft.cliente_nombre,
+          cliente_telefono: draft.cliente_telefono,
+          cliente_email: draft.cliente_email,
+          fecha_recepcion: draft.fecha_recepcion,
+          hora_recepcion: draft.hora_recepcion,
+          requiere_factura: draft.requiere_factura,
+          cliente_rfc: draft.cliente_rfc,
+          cliente_razon_social: draft.cliente_razon_social,
+          cliente_regimen_fiscal: draft.cliente_regimen_fiscal,
+          cliente_uso_cfdi: draft.cliente_uso_cfdi,
+          cliente_cp_fiscal: draft.cliente_cp_fiscal,
+          fecha_entrega: draft.fecha_entrega,
+          hora_entrega: draft.hora_entrega,
+          requiere_correccion: draft.requiere_correccion,
+          metodo_pago: draft.metodo_pago,
+          ruta: ruta as RutaProduccion,
+          sucursal_id: entidad.sucursalId,
+          marca_id: entidad.marcaId,
+          entidad_emisora_id: entidad.entidadEmisoraId,
+          subtotal: Math.round(draft.subtotal * factor * 100) / 100,
+          anticipo: anticipoRuta,
+          total: Math.round(draft.total * factor * 100) / 100,
+        },
+        lineasRuta,
+        facturaNumero,
+        pagosRuta,
+      );
+      pedidoIds.push(pedidoId);
+    }
+  } catch (error) {
+    // La VTA es el token de la operación: limpia cualquier subpedido
+    // parcial de esta venta, aunque el error ocurra antes de recibir
+    // el primer id.
+    try {
+      await supabase.rpc("descartar_pedidos_parciales", {
+        p_factura_numero: facturaNumero,
+      });
+    } catch (cleanupError) {
+      const mensaje =
+        cleanupError instanceof Error ? cleanupError.message : "";
+      const faltaFuncion =
+        /could not find the function|PGRST202|schema cache/i.test(mensaje);
+
+      // Compatibilidad mientras la migración 100 no esté aplicada.
+      if (faltaFuncion && pedidoIds.length > 0) {
+        try {
+          await supabase.rpc("descartar_pedidos_parciales", {
+            p_ids: pedidoIds,
+          });
+        } catch (legacyError) {
+          console.error(
+            "No se pudieron descartar los subpedidos parciales",
+            legacyError,
+          );
+        }
+      } else {
+        console.error(
+          "No se pudieron descartar los subpedidos parciales",
+          cleanupError,
+        );
+      }
+    }
+    throw error;
   }
 
   await guardarClienteFiscal({
@@ -752,6 +819,7 @@ export async function cancelarVenta(
 export async function registrarReembolso(
   id: string,
   notas?: string | null,
+  metodo: MetodoPago = "Efectivo",
 ): Promise<void> {
   const column = UUID_RE.test(id) ? "id" : "numero_pedido";
   const { data: pedido, error: fetchErr } = await supabase
@@ -762,10 +830,19 @@ export async function registrarReembolso(
 
   if (fetchErr || !pedido) throw new Error("Pedido no encontrado");
 
-  const { error } = await supabase.rpc("registrar_reembolso", {
+  let { error } = await supabase.rpc("registrar_reembolso", {
     p_pedido_id: pedido.id,
     p_notas: notas ?? null,
+    p_metodo: metodo,
   });
+
+  // Compatibilidad mientras la migración 094 no esté aplicada.
+  if (error && /could not find the function|does not exist|schema cache/i.test(error.message)) {
+    ({ error } = await supabase.rpc("registrar_reembolso", {
+      p_pedido_id: pedido.id,
+      p_notas: notas ?? null,
+    }));
+  }
 
   if (error) throw error;
 }
@@ -787,12 +864,15 @@ export async function actualizarPedido(
     lineas: LineaPedidoDraft[];
   },
 ): Promise<void> {
-  const { error: pedidoErr } = await supabase
-    .from("pedidos")
-    .update({
+  // Encabezado, anticipo y líneas se guardan en una sola transacción
+  // del lado del servidor. Así nunca queda un pedido actualizado sin
+  // sus líneas (o viceversa) y los errores de permisos se propagan.
+  const { error } = await supabase.rpc("actualizar_pedido", {
+    p_pedido_id: id,
+    p_pedido: {
       cliente_nombre: data.cliente_nombre,
-      cliente_telefono: data.cliente_telefono || null,
-      cliente_email: data.cliente_email || null,
+      cliente_telefono: data.cliente_telefono ?? "",
+      cliente_email: data.cliente_email ?? "",
       fecha_entrega: data.fecha_entrega,
       hora_entrega: data.hora_entrega,
       requiere_correccion: data.requiere_correccion,
@@ -801,72 +881,24 @@ export async function actualizarPedido(
       total: data.total,
       metodo_pago: data.metodo_pago,
       ruta: data.ruta,
-    })
-    .eq("id", id);
+    },
+    p_lineas: data.lineas.map((l) => ({
+      producto_nombre: l.producto_nombre,
+      cantidad: l.cantidad,
+      precio_unitario: l.precio_unitario,
+      precio_lista: l.precio_lista ?? null,
+      descuento_id: l.descuento_id ?? null,
+      descuento_nombre: l.descuento_nombre ?? null,
+      descuento_tipo: l.descuento_tipo ?? null,
+      descuento_valor: l.descuento_valor ?? null,
+      descuento_monto: l.descuento_monto ?? null,
+      atributos: l.atributos,
+      categoria_id: l.categoria_id ?? null,
+      producto_id: l.producto_id ?? null,
+    })),
+  });
 
-  if (pedidoErr) throw pedidoErr;
-
-  let actualizadoPor: string | null = null;
-  try {
-    const authResult = await supabase.auth.getUser();
-    actualizadoPor = authResult?.data?.user?.id ?? null;
-  } catch {
-    actualizadoPor = null;
-  }
-
-  const { error: deletePagosErr } = await supabase
-    .from("pagos_pedido")
-    .delete()
-    .eq("pedido_id", id)
-    .eq("tipo", "anticipo");
-
-  if (deletePagosErr) throw deletePagosErr;
-
-  await insertarPagosPedido(
-    id,
-    "anticipo",
-    pagosParaAnticipo({
-      anticipo: data.anticipo,
-      metodo_pago: data.metodo_pago,
-    }),
-    actualizadoPor,
-  );
-
-  const { error: deleteErr } = await supabase
-    .from("detalle_pedidos")
-    .delete()
-    .eq("pedido_id", id);
-
-  if (deleteErr) throw deleteErr;
-
-  const detalles = data.lineas.map((l) => ({
-    pedido_id: id,
-    producto_nombre: l.producto_nombre,
-    cantidad: l.cantidad,
-    precio_unitario: l.precio_unitario,
-    precio_lista: l.precio_lista ?? null,
-    ...(l.descuento_monto != null && l.descuento_monto > 0
-      ? {
-          descuento_id: l.descuento_id || null,
-          descuento_nombre: l.descuento_nombre ?? null,
-          descuento_tipo: l.descuento_tipo ?? null,
-          descuento_valor: l.descuento_valor ?? null,
-          descuento_monto: l.descuento_monto ?? null,
-        }
-      : {}),
-    importe_linea: l.cantidad * l.precio_unitario,
-    atributos: l.atributos,
-    categoria_id: l.categoria_id ?? null,
-    producto_id: l.producto_id ?? null,
-  }));
-
-  if (detalles.length > 0) {
-    const { error: insertErr } = await supabase
-      .from("detalle_pedidos")
-      .insert(detalles);
-
-    if (insertErr) throw insertErr;
-  }
+  if (error) throw error;
 
   await Promise.all(
     data.lineas.map((l) => upsertHistorial(l.producto_nombre, l.atributos).catch(() => {})),

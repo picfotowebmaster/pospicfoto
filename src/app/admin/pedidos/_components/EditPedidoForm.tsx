@@ -2,6 +2,7 @@
 
 import { useState, useEffect } from "react";
 import { Button } from "@/components/ui/Button";
+import { useToast } from "@/components/ui/Toast";
 import { TablaLineas } from "@/app/mostrador/_components/TablaLineas";
 import { LineaPedido } from "@/app/mostrador/_components/LineaPedido";
 import { RUTAS_PRODUCCION, METODOS_PAGO } from "@/lib/utils/constantes";
@@ -39,7 +40,10 @@ interface EditPedidoFormProps {
   onCancel: () => void;
 }
 
-function detalleALinea(d: Pedido["detalle_pedidos"]): LineaPedidoDraft[] {
+function detalleALinea(
+  d: Pedido["detalle_pedidos"],
+  rutaDefault: RutaProduccion,
+): LineaPedidoDraft[] {
   return (d ?? []).map((item) => ({
     id: item.id,
     producto_nombre: item.producto_nombre,
@@ -52,7 +56,7 @@ function detalleALinea(d: Pedido["detalle_pedidos"]): LineaPedidoDraft[] {
     descuento_valor: item.descuento_valor ?? null,
     descuento_monto: item.descuento_monto ?? null,
     atributos: item.atributos,
-    ruta: "R1" as RutaProduccion,
+    ruta: rutaDefault,
     categoria_id: item.categoria_id ?? null,
     producto_id: item.producto_id ?? null,
   }));
@@ -75,7 +79,10 @@ export function EditPedidoForm({
   const [anticipo, setAnticipo] = useState(pedido.anticipo);
   const [total, setTotal] = useState(pedido.total);
   const [metodoPago, setMetodoPago] = useState<MetodoPago>(pedido.metodo_pago);
-  const [lineas, setLineas] = useState<LineaPedidoDraft[]>(detalleALinea(pedido.detalle_pedidos));
+  const { showError } = useToast();
+  const [lineas, setLineas] = useState<LineaPedidoDraft[]>(
+    detalleALinea(pedido.detalle_pedidos, (pedido.ruta as RutaProduccion) || "R1"),
+  );
   const [mostrandoFormLinea, setMostrandoFormLinea] = useState(false);
   const [editandoLinea, setEditandoLinea] = useState<LineaPedidoDraft | null>(null);
   const [guardando, setGuardando] = useState(false);
@@ -112,6 +119,13 @@ export function EditPedidoForm({
   }
 
   async function handleGuardar() {
+    if (mostrandoFormLinea) {
+      showError(
+        "Confirma la línea con «Actualizar Línea» o cancélala antes de guardar.",
+      );
+      return;
+    }
+
     setGuardando(true);
     try {
       await onSave({
@@ -128,6 +142,12 @@ export function EditPedidoForm({
         ruta,
         lineas,
       });
+    } catch (err) {
+      showError(
+        err instanceof Error
+          ? err.message
+          : "No se pudo guardar el pedido. Intenta de nuevo.",
+      );
     } finally {
       setGuardando(false);
     }

@@ -306,6 +306,7 @@ export function TablaPedidos({ pedidos, vendedores, atributosPool, onEstadoCambi
   ) {
     await actualizarPedido(pedidoId, data);
     setEditando(null);
+    showSuccess("Pedido actualizado.");
     onEstadoCambiado();
   }
 
@@ -533,7 +534,13 @@ export function TablaPedidos({ pedidos, vendedores, atributosPool, onEstadoCambi
         }
         onReembolsado={onEstadoCambiado}
         onGuardarEdicion={(data) =>
-          pedidoModal ? handleGuardarEdicion(pedidoModal.id, data) : Promise.resolve()
+          pedidoModal
+            ? handleGuardarEdicion(pedidoModal.id, data)
+            : Promise.reject(
+                new Error(
+                  "El pedido ya no está disponible. Recarga e intenta de nuevo.",
+                ),
+              )
         }
       />
     </div>
