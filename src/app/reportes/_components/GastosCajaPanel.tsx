@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { Button } from "@/components/ui/Button";
 import { ConfirmModal } from "@/components/ui/ConfirmModal";
 import { CATEGORIAS_GASTO } from "@/lib/utils/constantes";
@@ -57,6 +57,84 @@ export function GastosCajaPanel({
   const visibles = mostrarAnulados
     ? gastos
     : gastos.filter((gasto) => !gasto.anulado);
+  const mostrarSucursal = !sucursalFijaId;
+  const nombresSucursales = useMemo(
+    () => new Map(sucursales.map((sucursal) => [sucursal.id, sucursal.nombre])),
+    [sucursales],
+  );
+  const gruposPorSucursal = useMemo(() => {
+    const grupos = new Map<string, GastoCaja[]>();
+    for (const gasto of visibles) {
+      const filas = grupos.get(gasto.sucursal_id) ?? [];
+      filas.push(gasto);
+      grupos.set(gasto.sucursal_id, filas);
+    }
+    return grupos;
+  }, [visibles]);
+
+  function renderFila(gasto: GastoCaja) {
+    return (
+      <tr key={gasto.id} className={gasto.anulado ? "opacity-60" : undefined}>
+        <td className="px-3 py-2 text-gray-600 dark:text-gray-400 whitespace-nowrap">
+          {gasto.fecha}
+        </td>
+        {mostrarSucursal && (
+          <td className="px-3 py-2 text-gray-600 dark:text-gray-400 whitespace-nowrap">
+            {nombresSucursales.get(gasto.sucursal_id) ?? "Sin sucursal"}
+          </td>
+        )}
+        <td className="px-3 py-2 text-gray-700 dark:text-gray-300">
+          <span
+            className={
+              gasto.anulado
+                ? "line-through decoration-red-500"
+                : undefined
+            }
+          >
+            {gasto.concepto}
+          </span>
+          {gasto.anulado && (
+            <span className="ml-2 inline-flex items-center rounded-full bg-red-100 dark:bg-red-900/30 px-2 py-0.5 text-[10px] font-semibold uppercase text-red-600 dark:text-red-400">
+              Anulado
+            </span>
+          )}
+        </td>
+        <td className="px-3 py-2 text-gray-600 dark:text-gray-400">
+          {gasto.categoria || "—"}
+        </td>
+        <td className="px-3 py-2 text-gray-600 dark:text-gray-400">
+          {gasto.registrado_por_nombre || "—"}
+        </td>
+        <td
+          className={`px-3 py-2 text-right whitespace-nowrap ${
+            gasto.anulado
+              ? "text-gray-400 dark:text-gray-500 line-through"
+              : "text-red-600 dark:text-red-400"
+          }`}
+        >
+          {formatoMoneda.format(gasto.monto)}
+        </td>
+        {puedeAnular && (
+          <td className="px-3 py-2 text-right">
+            {!gasto.anulado && (
+              <Button
+                size="sm"
+                variant="ghost"
+                aria-label={`Anular gasto ${gasto.concepto}`}
+                onClick={() => {
+                  setErrorAnular(null);
+                  setGastoAAnular(gasto);
+                }}
+                disabled={anulandoId === gasto.id}
+              >
+                Anular
+              </Button>
+            )}
+          </td>
+        )}
+      </tr>
+    );
+  }
 
   function limpiarFormulario() {
     setFecha(fechaNegocio());
@@ -314,6 +392,9 @@ export function GastosCajaPanel({
             <thead className="bg-gray-50 dark:bg-gray-800">
               <tr className="text-left text-xs uppercase text-gray-500 dark:text-gray-400">
                 <th className="px-3 py-2 font-medium">Fecha</th>
+                {mostrarSucursal && (
+                  <th className="px-3 py-2 font-medium">Sucursal</th>
+                )}
                 <th className="px-3 py-2 font-medium">Concepto</th>
                 <th className="px-3 py-2 font-medium">Categoría</th>
                 <th className="px-3 py-2 font-medium">Registrado por</th>
@@ -322,67 +403,43 @@ export function GastosCajaPanel({
               </tr>
             </thead>
             <tbody className="divide-y divide-gray-100 dark:divide-gray-800">
-              {visibles.map((gasto) => (
-                <tr
-                  key={gasto.id}
-                  className={gasto.anulado ? "opacity-60" : undefined}
-                >
-                  <td className="px-3 py-2 text-gray-600 dark:text-gray-400 whitespace-nowrap">
-                    {gasto.fecha}
-                  </td>
-                  <td className="px-3 py-2 text-gray-700 dark:text-gray-300">
-                    <span
-                      className={
-                        gasto.anulado
-                          ? "line-through decoration-red-500"
-                          : undefined
-                      }
-                    >
-                      {gasto.concepto}
-                    </span>
-                    {gasto.anulado && (
-                      <span className="ml-2 inline-flex items-center rounded-full bg-red-100 dark:bg-red-900/30 px-2 py-0.5 text-[10px] font-semibold uppercase text-red-600 dark:text-red-400">
-                        Anulado
-                      </span>
-                    )}
-                  </td>
-                  <td className="px-3 py-2 text-gray-600 dark:text-gray-400">
-                    {gasto.categoria || "—"}
-                  </td>
-                  <td className="px-3 py-2 text-gray-600 dark:text-gray-400">
-                    {gasto.registrado_por_nombre || "—"}
-                  </td>
-                  <td
-                    className={`px-3 py-2 text-right whitespace-nowrap ${
-                      gasto.anulado
-                        ? "text-gray-400 dark:text-gray-500 line-through"
-                        : "text-red-600 dark:text-red-400"
-                    }`}
-                  >
-                    {formatoMoneda.format(gasto.monto)}
-                  </td>
-                  {puedeAnular && (
-                    <td className="px-3 py-2 text-right">
-                      {!gasto.anulado && (
-                        <Button
-                          size="sm"
-                          variant="ghost"
-                          aria-label={`Anular gasto ${gasto.concepto}`}
-                          onClick={() => {
-                            setErrorAnular(null);
-                            setGastoAAnular(gasto);
-                          }}
-                          disabled={anulandoId === gasto.id}
+              {mostrarSucursal
+                ? [...gruposPorSucursal.entries()].flatMap(
+                    ([sucursalId, filas]) => {
+                      const sucursalNombre =
+                        nombresSucursales.get(sucursalId) ?? "Sin sucursal";
+                      const subtotal = filas
+                        .filter((gasto) => !gasto.anulado)
+                        .reduce(
+                          (suma, gasto) => suma + Number(gasto.monto ?? 0),
+                          0,
+                        );
+                      return [
+                        ...filas.map(renderFila),
+                        <tr
+                          key={`subtotal-${sucursalId}`}
+                          className="bg-gray-50 dark:bg-gray-800/60 text-xs font-semibold"
                         >
-                          Anular
-                        </Button>
-                      )}
-                    </td>
-                  )}
-                </tr>
-              ))}
+                          <td
+                            className="px-3 py-1.5 text-gray-600 dark:text-gray-300"
+                            colSpan={5}
+                          >
+                            Subtotal {sucursalNombre}
+                          </td>
+                          <td className="px-3 py-1.5 text-right text-gray-800 dark:text-gray-200 whitespace-nowrap">
+                            {formatoMoneda.format(subtotal)}
+                          </td>
+                          {puedeAnular && <td className="px-3 py-1.5" />}
+                        </tr>,
+                      ];
+                    },
+                  )
+                : visibles.map(renderFila)}
               <tr className="bg-gray-50 dark:bg-gray-800 font-semibold">
-                <td className="px-3 py-2 text-gray-700 dark:text-gray-300" colSpan={4}>
+                <td
+                  className="px-3 py-2 text-gray-700 dark:text-gray-300"
+                  colSpan={mostrarSucursal ? 5 : 4}
+                >
                   Totales
                 </td>
                 <td className="px-3 py-2 text-right text-gray-900 dark:text-gray-100 whitespace-nowrap">

@@ -3,14 +3,18 @@
 import { useEffect, useState } from "react";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
-import { ESTADOS_PEDIDO, AREAS_PRODUCCION_DATA } from "@/lib/utils/constantes";
+import {
+  ESTADOS_PEDIDO,
+  AREAS_PRODUCCION_DATA,
+  METODOS_PAGO,
+} from "@/lib/utils/constantes";
 import { PedidoTimeline } from "@/components/pedidos/PedidoTimeline";
 import { pedidoPagado } from "@/lib/utils/fiscal";
 import { EditPedidoForm } from "./EditPedidoForm";
 import { etiquetaMotivoCancelacion } from "@/lib/utils/cancelacion";
 import { registrarReembolso } from "@/lib/services/pedidos";
 import { useToast } from "@/components/ui/Toast";
-import type { Pedido, Atributo, AtributoValor, MetodoPago, RutaProduccion, LineaPedidoDraft } from "@/lib/supabase/types";
+import type { Pedido, Atributo, AtributoValor, MetodoPago, PagoPedidoEdicion, RutaProduccion, LineaPedidoDraft } from "@/lib/supabase/types";
 
 const COLOR_PAGO: Record<string, string> = {
   Efectivo: "bg-emerald-500",
@@ -51,6 +55,7 @@ interface PedidoDetailModalProps {
     metodo_pago: MetodoPago;
     ruta: RutaProduccion;
     lineas: LineaPedidoDraft[];
+    pagos: PagoPedidoEdicion[];
   }) => Promise<void>;
 }
 
@@ -73,11 +78,11 @@ export function PedidoDetailModal({
   const { showError, showSuccess } = useToast();
   const [reembolsando, setReembolsando] = useState(false);
 
-  async function handleRegistrarReembolso() {
+  async function handleRegistrarReembolso(metodo: MetodoPago) {
     if (!pedido) return;
     setReembolsando(true);
     try {
-      await registrarReembolso(pedido.id);
+      await registrarReembolso(pedido.id, null, metodo);
       showSuccess("Reembolso registrado.");
       onReembolsado?.();
       onClose();
@@ -186,12 +191,14 @@ function DetallePedido({
   onFacturar: () => void;
   puedeGestionarReembolso: boolean;
   reembolsando: boolean;
-  onReembolsar: () => void;
+  onReembolsar: (metodo: MetodoPago) => void;
 }) {
   const lineas = pedido.detalle_pedidos ?? [];
   const pagado = pedidoPagado(pedido);
   const tieneRfc = Boolean(pedido.cliente_rfc?.trim());
   const enGlobal = Boolean(pedido.factura_global_id);
+  const [metodoReembolso, setMetodoReembolso] =
+    useState<MetodoPago>("Efectivo");
 
   return (
     <div className="space-y-5">
@@ -254,15 +261,41 @@ function DetallePedido({
                 }).format(pedido.reembolso_monto ?? 0)}
               </p>
               {puedeGestionarReembolso && (
-                <Button
-                  size="sm"
-                  variant="success"
-                  onClick={onReembolsar}
-                  disabled={reembolsando}
-                >
-                  <i className="fas fa-hand-holding-dollar mr-1" />
-                  {reembolsando ? "Registrando..." : "Marcar reembolso realizado"}
-                </Button>
+                <div className="flex flex-wrap items-end gap-2">
+                  <div>
+                    <label
+                      htmlFor="reembolso-metodo"
+                      className="block text-[11px] font-medium text-amber-700 dark:text-amber-300 mb-1"
+                    >
+                      Método del reembolso
+                    </label>
+                    <select
+                      id="reembolso-metodo"
+                      value={metodoReembolso}
+                      onChange={(e) =>
+                        setMetodoReembolso(e.target.value as MetodoPago)
+                      }
+                      className="border border-gray-300 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-100 rounded-lg px-2.5 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+                    >
+                      {METODOS_PAGO.map((metodo) => (
+                        <option key={metodo.value} value={metodo.value}>
+                          {metodo.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <Button
+                    size="sm"
+                    variant="success"
+                    onClick={() => onReembolsar(metodoReembolso)}
+                    disabled={reembolsando}
+                  >
+                    <i className="fas fa-hand-holding-dollar mr-1" />
+                    {reembolsando
+                      ? "Registrando..."
+                      : "Marcar reembolso realizado"}
+                  </Button>
+                </div>
               )}
             </div>
           )}

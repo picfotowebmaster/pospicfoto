@@ -8,6 +8,8 @@ import type {
   PrioridadPedido,
   DatosFiscalesPedido,
   PagoDraft,
+  PagoPedido,
+  PagoPedidoEdicion,
   TipoPagoPedido,
 } from "../supabase/types";
 import { upsertHistorial } from "./historial";
@@ -685,6 +687,19 @@ export async function fetchPedido(id: string): Promise<Pedido> {
   return data;
 }
 
+export async function fetchPagosPedido(id: string): Promise<PagoPedido[]> {
+  const { data, error } = await supabase
+    .from("pagos_pedido")
+    .select(
+      "id, pedido_id, tipo, metodo_pago, monto, cobrado_por, cobrado_en, created_at",
+    )
+    .eq("pedido_id", id)
+    .order("cobrado_en", { ascending: true });
+
+  if (error) throw error;
+  return (data ?? []) as PagoPedido[];
+}
+
 export async function fetchPedidosPorEstado(
   estados: string[],
 ): Promise<Pedido[]> {
@@ -862,26 +877,38 @@ export async function actualizarPedido(
     metodo_pago: MetodoPago;
     ruta: RutaProduccion;
     lineas: LineaPedidoDraft[];
+    pagos?: PagoPedidoEdicion[];
   },
 ): Promise<void> {
-  // Encabezado, anticipo y líneas se guardan en una sola transacción
+  // Encabezado, pagos y líneas se guardan en una sola transacción
   // del lado del servidor. Así nunca queda un pedido actualizado sin
   // sus líneas (o viceversa) y los errores de permisos se propagan.
+  const pedidoPayload: Record<string, unknown> = {
+    cliente_nombre: data.cliente_nombre,
+    cliente_telefono: data.cliente_telefono ?? "",
+    cliente_email: data.cliente_email ?? "",
+    fecha_entrega: data.fecha_entrega,
+    hora_entrega: data.hora_entrega,
+    requiere_correccion: data.requiere_correccion,
+    subtotal: data.subtotal,
+    anticipo: data.anticipo,
+    total: data.total,
+    metodo_pago: data.metodo_pago,
+    ruta: data.ruta,
+  };
+
+  if (data.pagos !== undefined) {
+    pedidoPayload.pagos = data.pagos.map((pago) => ({
+      ...(pago.id ? { id: pago.id } : {}),
+      tipo: pago.tipo,
+      metodo_pago: pago.metodo_pago,
+      monto: pago.monto,
+    }));
+  }
+
   const { error } = await supabase.rpc("actualizar_pedido", {
     p_pedido_id: id,
-    p_pedido: {
-      cliente_nombre: data.cliente_nombre,
-      cliente_telefono: data.cliente_telefono ?? "",
-      cliente_email: data.cliente_email ?? "",
-      fecha_entrega: data.fecha_entrega,
-      hora_entrega: data.hora_entrega,
-      requiere_correccion: data.requiere_correccion,
-      subtotal: data.subtotal,
-      anticipo: data.anticipo,
-      total: data.total,
-      metodo_pago: data.metodo_pago,
-      ruta: data.ruta,
-    },
+    p_pedido: pedidoPayload,
     p_lineas: data.lineas.map((l) => ({
       producto_nombre: l.producto_nombre,
       cantidad: l.cantidad,
@@ -971,24 +998,26 @@ export async function liquidarSaldo(
   metodo: MetodoPago,
   cobradoPorId: string | null,
 ): Promise<void> {
-  const { data, error } = await supabase
+  const { data: pedido, error } = await supabase
     .from("pedidos")
-    .update({
-      saldo_cobrado: true,
-      saldo_metodo_pago: metodo,
-      saldo_cobrado_en: new Date().toISOString(),
-      saldo_cobrado_por: cobradoPorId,
-      fecha_pago_total: new Date().toISOString(),
-    })
+    .select("total, anticipo, saldo_cobrado")
     .eq("id", id)
-    .eq("saldo_cobrado", false)
-    .select("id")
     .maybeSingle();
 
   if (error) throw error;
-  if (!data) {
+  if (!pedido || pedido.saldo_cobrado) {
     throw new Error("El saldo ya fue cobrado o el pedido no existe.");
   }
+
+  const saldo = redondear2(
+    Math.max(0, Number(pedido.total ?? 0) - Number(pedido.anticipo ?? 0)),
+  );
+
+  if (saldo <= 0.01) {
+    throw new Error("El pedido no tiene saldo pendiente.");
+  }
+
+  await liquidarSaldoConPagos(id, [{ metodo, monto: saldo }], cobradoPorId);
 }
 
 export async function actualizarPrioridad(

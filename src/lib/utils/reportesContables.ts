@@ -159,6 +159,15 @@ export interface ResumenCobrador {
   cobrado: number;
 }
 
+export interface ResumenSucursal {
+  sucursalId: string | null;
+  sucursalNombre: string;
+  pedidos: number;
+  vendido: number;
+  cobrado: number;
+  saldoPendiente: number;
+}
+
 export interface OpcionesReporteContable {
   vendedorId?: string;
   nombresVendedores?: Map<string, string>;
@@ -185,6 +194,7 @@ export interface ReporteContable {
   movimientos: MovimientoContable[];
   porVendedor: ResumenVendedor[];
   porCobrador: ResumenCobrador[];
+  porSucursal: ResumenSucursal[];
   cobradoPorMetodo: { metodo_pago: string; count: number; total: number }[];
 }
 
@@ -250,6 +260,7 @@ export function construirReporteContable(
   const metodos = new Map<string, { count: number; total: number }>();
   const vendedores = new Map<string, ResumenVendedor>();
   const cobradores = new Map<string, ResumenCobrador>();
+  const sucursales = new Map<string, ResumenSucursal>();
   const movimientos: MovimientoContable[] = [];
 
   let totalVendido = 0;
@@ -286,6 +297,20 @@ export function construirReporteContable(
       cobrado: 0,
     };
     cobradores.set(clave, actual);
+    return actual;
+  }
+
+  function entradaSucursal(id: string | null): ResumenSucursal {
+    const clave = id ?? "sin_sucursal";
+    const actual = sucursales.get(clave) ?? {
+      sucursalId: id,
+      sucursalNombre: nombreDe(id, nombresSucursales, SIN_SUCURSAL),
+      pedidos: 0,
+      vendido: 0,
+      cobrado: 0,
+      saldoPendiente: 0,
+    };
+    sucursales.set(clave, actual);
     return actual;
   }
 
@@ -352,6 +377,11 @@ export function construirReporteContable(
       resumenCobrador.cobrado + redondeado,
     );
 
+    const resumenSucursal = entradaSucursal(pedido.sucursal_id ?? null);
+    resumenSucursal.cobrado = redondear2(
+      resumenSucursal.cobrado + redondeado,
+    );
+
     movimientos.push({
       pedidoId: pedido.id,
       numeroPedido: pedido.numero_pedido ?? null,
@@ -408,6 +438,9 @@ export function construirReporteContable(
       resumenVendedor.vendido = redondear2(
         resumenVendedor.vendido + total,
       );
+      const resumenSucursal = entradaSucursal(pedido.sucursal_id ?? null);
+      resumenSucursal.pedidos += 1;
+      resumenSucursal.vendido = redondear2(resumenSucursal.vendido + total);
       const diaVenta = fechaDia(pedido.fecha_recepcion);
       const diaActual = dia(diaVenta);
       diaActual.pedidos += 1;
@@ -418,6 +451,9 @@ export function construirReporteContable(
         totalSaldoPendiente = redondear2(totalSaldoPendiente + pendiente);
         diaActual.saldoPendiente = redondear2(
           diaActual.saldoPendiente + pendiente,
+        );
+        resumenSucursal.saldoPendiente = redondear2(
+          resumenSucursal.saldoPendiente + pendiente,
         );
       }
     }
@@ -487,8 +523,48 @@ export function construirReporteContable(
       if (b.cobrado !== a.cobrado) return b.cobrado - a.cobrado;
       return a.cobradorNombre.localeCompare(b.cobradorNombre);
     }),
+    porSucursal: [...sucursales.values()].sort((a, b) => {
+      if (b.cobrado !== a.cobrado) return b.cobrado - a.cobrado;
+      return a.sucursalNombre.localeCompare(b.sucursalNombre);
+    }),
     cobradoPorMetodo: [...metodos.entries()]
       .map(([metodo_pago, datos]) => ({ metodo_pago, ...datos }))
       .sort((a, b) => b.total - a.total),
   };
+}
+
+export interface ReembolsoPendiente {
+  id: string;
+  numeroPedido: string | null;
+  clienteNombre: string;
+  monto: number;
+  fechaCancelacion: string | null;
+  diasPendiente: number;
+  sucursalNombre: string;
+  marcaNombre: string;
+  vendedorNombre: string;
+  canceladoPorNombre: string;
+}
+
+export function diasPendientes(
+  fecha: string | null | undefined,
+  hoy: string,
+): number {
+  if (!fecha) return 0;
+  const dia = fecha.slice(0, 10);
+  const ref = hoy.slice(0, 10);
+  const partesDia = dia.split("-").map(Number);
+  const partesRef = ref.split("-").map(Number);
+  if (
+    partesDia.length !== 3 ||
+    partesRef.length !== 3 ||
+    partesDia.some((valor) => !Number.isFinite(valor)) ||
+    partesRef.some((valor) => !Number.isFinite(valor))
+  ) {
+    return 0;
+  }
+  const ms =
+    Date.UTC(partesRef[0], partesRef[1] - 1, partesRef[2]) -
+    Date.UTC(partesDia[0], partesDia[1] - 1, partesDia[2]);
+  return Math.max(0, Math.round(ms / 86_400_000));
 }

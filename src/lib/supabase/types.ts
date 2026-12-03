@@ -18,6 +18,15 @@ export interface PagoDraft {
   monto: number;
 }
 
+export interface PagoPedidoEdicion {
+  id?: string;
+  tipo: TipoPagoPedido;
+  metodo_pago: MetodoPago;
+  monto: number;
+  cobrado_en?: string | null;
+  cobrado_por?: string | null;
+}
+
 export type EstadoPedido =
   | "pendiente"
   | "en_taller"
@@ -276,6 +285,7 @@ export interface Pedido {
   cancelado_en?: string | null;
   reembolso_estado?: "no_aplica" | "pendiente" | "realizado" | null;
   reembolso_monto?: number | null;
+  reembolso_metodo?: MetodoPago | null;
   reembolso_realizado_por?: string | null;
   reembolso_realizado_en?: string | null;
   created_at: string;
@@ -399,6 +409,8 @@ export interface PedidoDraft extends DatosFiscalesPedido {
   entidad_emisora_id?: string;
 }
 
+export type TipoMovimientoCaja = "gasto" | "retiro" | "ingreso";
+
 export interface GastoCaja {
   id: string;
   sucursal_id: string;
@@ -406,12 +418,62 @@ export interface GastoCaja {
   categoria: string | null;
   monto: number;
   fecha: string;
+  tipo: TipoMovimientoCaja;
   registrado_por: string | null;
   registrado_por_nombre?: string | null;
   created_at: string;
   anulado: boolean;
   anulado_por?: string | null;
   anulado_en?: string | null;
+}
+
+export interface CajaSesion {
+  id: string;
+  sucursal_id: string;
+  fecha: string;
+  fondo_inicial: number;
+  efectivo_contado: number | null;
+  estado: "abierta" | "cerrada";
+  abierta_por: string | null;
+  abierta_en: string;
+  cerrada_por: string | null;
+  cerrada_en: string | null;
+  notas: string | null;
+}
+
+export type EstadoCorteCaja = "sin_abrir" | "abierta" | "cerrada";
+
+export interface CorteCaja {
+  sucursal_id: string;
+  fecha: string;
+  fondo_inicial: number;
+  efectivo_cobrado: number;
+  efectivo_cancelados: number;
+  ingresos: number;
+  gastos: number;
+  retiros: number;
+  reembolsos_efectivo: number;
+  reembolsos_sin_metodo: number;
+  efectivo_esperado: number;
+  efectivo_contado: number | null;
+  diferencia: number | null;
+  estado: EstadoCorteCaja;
+  abierta_por_nombre: string | null;
+  cerrada_por_nombre: string | null;
+  abierta_en: string | null;
+  cerrada_en: string | null;
+}
+
+export interface ResumenEfectivoSucursal {
+  sucursal_id: string;
+  efectivo_cobrado: number;
+  efectivo_cancelados: number;
+  ingresos: number;
+  gastos: number;
+  retiros: number;
+  reembolsos_efectivo: number;
+  reembolsos_sin_metodo: number;
+  neto: number;
 }
 
 export interface ProductionArea {

@@ -22,6 +22,9 @@ import {
   filasResumenContable,
 } from "@/lib/utils/reportesContablesCsv";
 import { GastosCajaPanel } from "./GastosCajaPanel";
+import type { ResumenSucursal } from "@/lib/utils/reportesContables";
+import { MovimientosPeriodoTable } from "./MovimientosPeriodoTable";
+import { ReembolsosPendientesPanel } from "./ReembolsosPendientesPanel";
 
 const VentasChart = dynamic(
   () =>
@@ -118,11 +121,19 @@ export function ReportesContables({
     recargar,
     gastos,
     totalGastos,
-    cobradoEfectivoCaja,
+    gastosPorSucursal,
     gastosCargando,
     errorGastos,
     crearGasto,
     anularGasto,
+    resumenEfectivo,
+    resumenEfectivoTotales,
+    resumenCargando,
+    errorResumenEfectivo,
+    reembolsosPendientes,
+    totalReembolsosPendientes,
+    reembolsosCargando,
+    errorReembolsos,
   } = useReportesContables({
     sucursalFijo: puedeVerTodo ? undefined : sucursalId,
     marcaFijo: puedeVerTodo ? undefined : marcaId,
@@ -162,30 +173,95 @@ export function ReportesContables({
     [gastos],
   );
 
-  const efectivoEnCaja = useMemo(
-    () => Math.round((cobradoEfectivoCaja - totalGastos) * 100) / 100,
-    [cobradoEfectivoCaja, totalGastos],
-  );
-
-  const mostrarEfectivoEnCaja =
+  const metodoAplicaEfectivo =
     metodoPago === "" || metodoPago === "Efectivo";
+  const filtrosEfectivoActivos =
+    puedeVerTodo && (Boolean(marcaEfectiva) || Boolean(vendedorId));
+  const mostrarEfectivoEnCaja =
+    metodoAplicaEfectivo && !filtrosEfectivoActivos;
 
-  const hayErrorGastos = Boolean(errorGastos);
-  const bloqueaExportacion = hayErrorGastos || gastosCargando;
+  const hayErrorEfectivo =
+    Boolean(errorGastos) || Boolean(errorResumenEfectivo);
+  const bloqueaExportacion =
+    hayErrorEfectivo || gastosCargando || resumenCargando;
   const sinDatosCorte =
     reporte.porDia.length === 0 && gastosActivos.length === 0;
 
   const textoGastos = gastosCargando
     ? "…"
-    : hayErrorGastos
+    : errorGastos
       ? "—"
       : formatoMoneda.format(totalGastos);
 
-  const textoEfectivoEnCaja = gastosCargando
+  const textoEfectivoNeto =
+    resumenCargando || gastosCargando
+      ? "…"
+      : errorResumenEfectivo
+        ? "—"
+        : formatoMoneda.format(resumenEfectivoTotales.neto);
+
+  const textoNetoCobradoGastos = gastosCargando
     ? "…"
-    : hayErrorGastos
+    : errorGastos
       ? "—"
-      : formatoMoneda.format(efectivoEnCaja);
+      : formatoMoneda.format(reporte.totalCobrado - totalGastos);
+
+  const efectivoNetoNegativo = resumenEfectivoTotales.neto < 0;
+
+  const nombresSucursalesPorId = useMemo(
+    () => new Map(sucursales.map((sucursal) => [sucursal.id, sucursal.nombre])),
+    [sucursales],
+  );
+
+  const desgloseEfectivo = useMemo(
+    () =>
+      [
+        ["Efectivo cobrado", resumenEfectivoTotales.efectivo_cobrado],
+        ["Ingresos", resumenEfectivoTotales.ingresos],
+        ["Gastos", -resumenEfectivoTotales.gastos],
+        ["Retiros", -resumenEfectivoTotales.retiros],
+        ["Reembolsos efectivo", -resumenEfectivoTotales.reembolsos_efectivo],
+      ] as [string, number][],
+    [resumenEfectivoTotales],
+  );
+
+  const efectivoVigente =
+    Math.round(
+      (resumenEfectivoTotales.efectivo_cobrado -
+        resumenEfectivoTotales.efectivo_cancelados) *
+        100,
+    ) / 100;
+
+  const resumenPorSucursal = useMemo(() => {
+    const mapa = new Map<string, ResumenSucursal & { gastos: number }>();
+
+    for (const sucursal of reporte.porSucursal) {
+      const clave = sucursal.sucursalId ?? "sin_sucursal";
+      mapa.set(clave, {
+        ...sucursal,
+        gastos: gastosPorSucursal.get(sucursal.sucursalId ?? "") ?? 0,
+      });
+    }
+
+    for (const [sucursalId, gastos] of gastosPorSucursal) {
+      if (mapa.has(sucursalId)) continue;
+      mapa.set(sucursalId, {
+        sucursalId,
+        sucursalNombre: nombresSucursalesPorId.get(sucursalId) ?? "Sin sucursal",
+        pedidos: 0,
+        vendido: 0,
+        cobrado: 0,
+        saldoPendiente: 0,
+        gastos,
+      });
+    }
+
+    return [...mapa.values()].sort((a, b) =>
+      a.sucursalNombre.localeCompare(b.sucursalNombre),
+    );
+  }, [reporte.porSucursal, gastosPorSucursal, nombresSucursalesPorId]);
+
+  const reembolsosSinMetodo = resumenEfectivoTotales.reembolsos_sin_metodo;
 
   const datosVentas = useMemo(
     () =>
@@ -238,7 +314,14 @@ export function ReportesContables({
     if (bloqueaExportacion || sinDatosCorte) return;
     descargarCSV(
       `corte-${sufijoSucursal}-${sufijoMarca}${sufijoMetodo}-${rango.desde}-${rango.hasta}.csv`,
-      filasResumenContable(reporte, meta, gastosActivos, cobradoEfectivoCaja),
+      filasResumenContable(
+        reporte,
+        meta,
+        gastosActivos,
+        resumenEfectivo,
+        mostrarEfectivoEnCaja,
+        nombresSucursalesPorId,
+      ),
     );
   }
 
@@ -246,7 +329,7 @@ export function ReportesContables({
     if (bloqueaExportacion || gastos.length === 0) return;
     descargarCSV(
       `corte-gastos-${sufijoSucursal}-${sufijoMarca}-${rango.desde}-${rango.hasta}.csv`,
-      filasGastosCaja(gastos, meta),
+      filasGastosCaja(gastos, meta, nombresSucursalesPorId),
     );
   }
 
@@ -472,14 +555,15 @@ export function ReportesContables({
             </div>
           )}
 
-          {errorGastos && (
+          {hayErrorEfectivo && (
             <div
               role="alert"
               className="bg-red-50 dark:bg-red-900/30 text-red-600 dark:text-red-400 text-sm px-4 py-3 rounded-lg flex items-center justify-between gap-3"
             >
               <span>
-                No se pudieron cargar los gastos de caja: {errorGastos}. No
-                exportes el corte hasta recargar.
+                No se pudieron cargar los gastos o el efectivo de caja:{" "}
+                {errorGastos || errorResumenEfectivo}. No exportes el corte
+                hasta recargar.
               </span>
               <Button size="sm" variant="ghost" onClick={recargar}>
                 Reintentar
@@ -547,23 +631,302 @@ export function ReportesContables({
                         {textoGastos}
                       </p>
                     </div>
+                    <div className="bg-gray-50 dark:bg-gray-800 rounded-xl p-3">
+                      <p className="text-[11px] font-medium text-gray-500 dark:text-gray-400 uppercase">
+                        Neto (cobrado − gastos)
+                      </p>
+                      <p
+                        className={`text-xl font-bold mt-1 ${
+                          reporte.totalCobrado - totalGastos < 0
+                            ? "text-red-600 dark:text-red-400"
+                            : "text-emerald-600 dark:text-emerald-400"
+                        }`}
+                      >
+                        {textoNetoCobradoGastos}
+                      </p>
+                    </div>
                     {mostrarEfectivoEnCaja && (
                       <div className="bg-gray-50 dark:bg-gray-800 rounded-xl p-3">
                         <p className="text-[11px] font-medium text-gray-500 dark:text-gray-400 uppercase">
-                          Efectivo en caja
+                          Efectivo neto
                         </p>
                         <p
                           className={`text-xl font-bold mt-1 ${
-                            efectivoEnCaja < 0
+                            efectivoNetoNegativo
                               ? "text-red-600 dark:text-red-400"
                               : "text-emerald-600 dark:text-emerald-400"
                           }`}
                         >
-                          {textoEfectivoEnCaja}
+                          {textoEfectivoNeto}
                         </p>
                       </div>
                     )}
                   </div>
+
+                  {metodoAplicaEfectivo && filtrosEfectivoActivos && (
+                    <div className="bg-gray-50 dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-xl p-3 text-xs text-gray-600 dark:text-gray-400">
+                      El efectivo es por sucursal y no se filtra por marca ni
+                      vendedor. Quita esos filtros o consulta{" "}
+                      <Link
+                        href="/caja"
+                        className="text-blue-600 dark:text-blue-400 hover:underline"
+                      >
+                        Corte de caja
+                      </Link>
+                      .
+                    </div>
+                  )}
+
+                  {mostrarEfectivoEnCaja && (
+                    <div className="bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-700 rounded-xl p-3 space-y-2">
+                      <div className="flex items-center justify-between flex-wrap gap-2">
+                        <p className="text-xs font-semibold text-gray-600 dark:text-gray-300 uppercase tracking-wide">
+                          Desglose de efectivo (por sucursal)
+                        </p>
+                        <Link
+                          href="/caja"
+                          className="text-xs font-medium text-blue-600 dark:text-blue-400 hover:underline"
+                        >
+                          Ver corte de caja
+                        </Link>
+                      </div>
+                      <p className="text-xs text-gray-600 dark:text-gray-400">
+                        {desgloseEfectivo
+                          .map(
+                            ([etiqueta, monto]) =>
+                              `${etiqueta} ${formatoMoneda.format(monto)}`,
+                          )
+                          .join(" · ")}
+                        {" = "}
+                        <span className="font-semibold text-gray-800 dark:text-gray-200">
+                          Efectivo neto{" "}
+                          {formatoMoneda.format(resumenEfectivoTotales.neto)}
+                        </span>
+                      </p>
+                      <p className="text-[11px] text-gray-500 dark:text-gray-400">
+                        Incluye{" "}
+                        {formatoMoneda.format(
+                          resumenEfectivoTotales.efectivo_cancelados,
+                        )}{" "}
+                        de ventas canceladas (efectivo vigente{" "}
+                        {formatoMoneda.format(efectivoVigente)}).
+                      </p>
+                      {reembolsosSinMetodo > 0 && (
+                        <p className="text-[11px] text-amber-700 dark:text-amber-300">
+                          Reembolsos sin método:{" "}
+                          {formatoMoneda.format(reembolsosSinMetodo)} (no
+                          restados).
+                        </p>
+                      )}
+                      <p className="text-[11px] text-gray-400 dark:text-gray-500">
+                        Flujo neto del periodo. No incluye fondo inicial ni
+                        arqueo, y no se filtra por marca ni vendedor.
+                      </p>
+                      {resumenEfectivo.length > 1 && (
+                        <div className="overflow-auto border border-gray-200 dark:border-gray-700 rounded-lg">
+                          <table className="min-w-full text-xs">
+                            <thead className="bg-gray-50 dark:bg-gray-800">
+                              <tr className="text-left uppercase text-gray-500 dark:text-gray-400">
+                                <th scope="col" className="px-3 py-2 font-medium">
+                                  Sucursal
+                                </th>
+                                <th
+                                  scope="col"
+                                  className="px-3 py-2 font-medium text-right"
+                                >
+                                  Cobrado
+                                </th>
+                                <th
+                                  scope="col"
+                                  className="px-3 py-2 font-medium text-right"
+                                >
+                                  Canceladas
+                                </th>
+                                <th
+                                  scope="col"
+                                  className="px-3 py-2 font-medium text-right"
+                                >
+                                  Gastos
+                                </th>
+                                <th
+                                  scope="col"
+                                  className="px-3 py-2 font-medium text-right"
+                                >
+                                  Retiros
+                                </th>
+                                <th
+                                  scope="col"
+                                  className="px-3 py-2 font-medium text-right"
+                                >
+                                  Sin método
+                                </th>
+                                <th
+                                  scope="col"
+                                  className="px-3 py-2 font-medium text-right"
+                                >
+                                  Neto
+                                </th>
+                              </tr>
+                            </thead>
+                            <tbody className="divide-y divide-gray-100 dark:divide-gray-800">
+                              {resumenEfectivo.map((fila) => (
+                                <tr key={fila.sucursal_id}>
+                                  <td className="px-3 py-2 text-gray-700 dark:text-gray-300">
+                                    {nombresSucursalesPorId.get(
+                                      fila.sucursal_id,
+                                    ) ?? "Sin sucursal"}
+                                  </td>
+                                  <td className="px-3 py-2 text-right text-gray-700 dark:text-gray-300 whitespace-nowrap">
+                                    {formatoMoneda.format(
+                                      fila.efectivo_cobrado,
+                                    )}
+                                  </td>
+                                  <td className="px-3 py-2 text-right text-gray-500 dark:text-gray-400 whitespace-nowrap">
+                                    {formatoMoneda.format(
+                                      fila.efectivo_cancelados,
+                                    )}
+                                  </td>
+                                  <td className="px-3 py-2 text-right text-gray-700 dark:text-gray-300 whitespace-nowrap">
+                                    {formatoMoneda.format(fila.gastos)}
+                                  </td>
+                                  <td className="px-3 py-2 text-right text-gray-700 dark:text-gray-300 whitespace-nowrap">
+                                    {formatoMoneda.format(fila.retiros)}
+                                  </td>
+                                  <td className="px-3 py-2 text-right text-gray-500 dark:text-gray-400 whitespace-nowrap">
+                                    {formatoMoneda.format(
+                                      fila.reembolsos_sin_metodo,
+                                    )}
+                                  </td>
+                                  <td className="px-3 py-2 text-right font-semibold text-gray-900 dark:text-gray-100 whitespace-nowrap">
+                                    {formatoMoneda.format(fila.neto)}
+                                  </td>
+                                </tr>
+                              ))}
+                            </tbody>
+                          </table>
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  {resumenPorSucursal.length > 0 && !gastosCargando && (
+                    <div className="bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-700 rounded-xl p-3 space-y-2">
+                      <p className="text-xs font-semibold text-gray-600 dark:text-gray-300 uppercase tracking-wide">
+                        Resumen por sucursal (cobrado − gastos)
+                      </p>
+                      <div className="overflow-auto border border-gray-200 dark:border-gray-700 rounded-lg">
+                        <table className="min-w-full text-sm">
+                          <thead className="bg-gray-50 dark:bg-gray-800">
+                            <tr className="text-left text-xs uppercase text-gray-500 dark:text-gray-400">
+                              <th className="px-3 py-2 font-medium">Sucursal</th>
+                              <th className="px-3 py-2 font-medium text-right">
+                                Pedidos
+                              </th>
+                              <th className="px-3 py-2 font-medium text-right">
+                                Vendido
+                              </th>
+                              <th className="px-3 py-2 font-medium text-right">
+                                Cobrado
+                              </th>
+                              <th className="px-3 py-2 font-medium text-right">
+                                Gastos
+                              </th>
+                              <th className="px-3 py-2 font-medium text-right">
+                                Neto
+                              </th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-gray-100 dark:divide-gray-800">
+                            {resumenPorSucursal.map((sucursal) => {
+                              const gastosSucursal = sucursal.gastos;
+                              const neto = sucursal.cobrado - gastosSucursal;
+                              return (
+                                <tr key={sucursal.sucursalId ?? "sin_sucursal"}>
+                                  <td className="px-3 py-2 text-gray-700 dark:text-gray-300">
+                                    {sucursal.sucursalNombre}
+                                  </td>
+                                  <td className="px-3 py-2 text-right text-gray-600 dark:text-gray-400">
+                                    {sucursal.pedidos}
+                                  </td>
+                                  <td className="px-3 py-2 text-right text-gray-700 dark:text-gray-300 whitespace-nowrap">
+                                    {formatoMoneda.format(sucursal.vendido)}
+                                  </td>
+                                  <td className="px-3 py-2 text-right text-gray-700 dark:text-gray-300 whitespace-nowrap">
+                                    {formatoMoneda.format(sucursal.cobrado)}
+                                  </td>
+                                  <td className="px-3 py-2 text-right text-red-600 dark:text-red-400 whitespace-nowrap">
+                                    {formatoMoneda.format(gastosSucursal)}
+                                  </td>
+                                  <td
+                                    className={`px-3 py-2 text-right font-semibold whitespace-nowrap ${
+                                      neto < 0
+                                        ? "text-red-600 dark:text-red-400"
+                                        : "text-gray-900 dark:text-gray-100"
+                                    }`}
+                                  >
+                                    {formatoMoneda.format(neto)}
+                                  </td>
+                                </tr>
+                              );
+                            })}
+                            <tr className="bg-gray-50 dark:bg-gray-800 font-semibold">
+                              <td className="px-3 py-2 text-gray-700 dark:text-gray-300">
+                                Totales
+                              </td>
+                              <td className="px-3 py-2 text-right text-gray-700 dark:text-gray-300">
+                                {resumenPorSucursal.reduce(
+                                  (suma, sucursal) => suma + sucursal.pedidos,
+                                  0,
+                                )}
+                              </td>
+                              <td className="px-3 py-2 text-right text-gray-900 dark:text-gray-100 whitespace-nowrap">
+                                {formatoMoneda.format(
+                                  resumenPorSucursal.reduce(
+                                    (suma, sucursal) =>
+                                      suma + sucursal.vendido,
+                                    0,
+                                  ),
+                                )}
+                              </td>
+                              <td className="px-3 py-2 text-right text-gray-900 dark:text-gray-100 whitespace-nowrap">
+                                {formatoMoneda.format(
+                                  resumenPorSucursal.reduce(
+                                    (suma, sucursal) =>
+                                      suma + sucursal.cobrado,
+                                    0,
+                                  ),
+                                )}
+                              </td>
+                              <td className="px-3 py-2 text-right text-red-600 dark:text-red-400 whitespace-nowrap">
+                                {formatoMoneda.format(totalGastos)}
+                              </td>
+                              <td
+                                className={`px-3 py-2 text-right font-semibold whitespace-nowrap ${
+                                  resumenPorSucursal.reduce(
+                                    (suma, sucursal) =>
+                                      suma + sucursal.cobrado,
+                                    0,
+                                  ) -
+                                    totalGastos <
+                                  0
+                                    ? "text-red-600 dark:text-red-400"
+                                    : "text-gray-900 dark:text-gray-100"
+                                }`}
+                              >
+                                {formatoMoneda.format(
+                                  resumenPorSucursal.reduce(
+                                    (suma, sucursal) =>
+                                      suma + sucursal.cobrado,
+                                    0,
+                                  ) - totalGastos,
+                                )}
+                              </td>
+                            </tr>
+                          </tbody>
+                        </table>
+                      </div>
+                    </div>
+                  )}
 
                   {reporte.totalReembolsado > 0 && (
                     <p className="text-xs text-gray-500 dark:text-gray-400">
@@ -588,6 +951,13 @@ export function ReportesContables({
                     sucursales={sucursales}
                     onCrear={crearGasto}
                     onAnular={anularGasto}
+                  />
+
+                  <ReembolsosPendientesPanel
+                    reembolsos={reembolsosPendientes}
+                    total={totalReembolsosPendientes}
+                    cargando={reembolsosCargando}
+                    error={errorReembolsos}
                   />
 
                   <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
@@ -787,74 +1157,10 @@ export function ReportesContables({
                     <h3 className="text-sm font-semibold text-gray-500 dark:text-gray-400 uppercase tracking-wide mb-2">
                       Movimientos del periodo
                     </h3>
-                    {reporte.movimientos.length === 0 ? (
-                      <div className="text-gray-400 dark:text-gray-500 text-sm text-center py-8">
-                        No hay movimientos en este periodo.
-                      </div>
-                    ) : (
-                      <div className="overflow-auto max-h-96 border border-gray-200 dark:border-gray-700 rounded-lg">
-                        <table className="min-w-full text-sm">
-                          <thead className="bg-gray-50 dark:bg-gray-800 sticky top-0">
-                            <tr className="text-left text-xs uppercase text-gray-500 dark:text-gray-400">
-                              <th className="px-3 py-2 font-medium">Pedido</th>
-                              <th className="px-3 py-2 font-medium">Sucursal</th>
-                              <th className="px-3 py-2 font-medium">Marca</th>
-                              <th className="px-3 py-2 font-medium">Fecha cobro</th>
-                              <th className="px-3 py-2 font-medium">Cliente</th>
-                              <th className="px-3 py-2 font-medium">Vendedor</th>
-                              <th className="px-3 py-2 font-medium">Tipo</th>
-                              <th className="px-3 py-2 font-medium">Método</th>
-                              <th className="px-3 py-2 font-medium text-right">
-                                Importe
-                              </th>
-                              <th className="px-3 py-2 font-medium">Cobrado por</th>
-                              <th className="px-3 py-2 font-medium">Factura</th>
-                            </tr>
-                          </thead>
-                          <tbody className="divide-y divide-gray-100 dark:divide-gray-800">
-                            {reporte.movimientos.map((movimiento, indice) => (
-                              <tr
-                                key={`${movimiento.pedidoId}-${movimiento.tipo}-${indice}`}
-                              >
-                                <td className="px-3 py-2 font-mono text-xs text-gray-700 dark:text-gray-300 whitespace-nowrap">
-                                  {movimiento.numeroPedido ?? "—"}
-                                </td>
-                                <td className="px-3 py-2 text-gray-600 dark:text-gray-400">
-                                  {movimiento.sucursalNombre}
-                                </td>
-                                <td className="px-3 py-2 text-gray-600 dark:text-gray-400">
-                                  {movimiento.marcaNombre}
-                                </td>
-                                <td className="px-3 py-2 text-gray-600 dark:text-gray-400 whitespace-nowrap">
-                                  {movimiento.fechaCobro}
-                                </td>
-                                <td className="px-3 py-2 text-gray-700 dark:text-gray-300">
-                                  {movimiento.clienteNombre}
-                                </td>
-                                <td className="px-3 py-2 text-gray-700 dark:text-gray-300">
-                                  {movimiento.vendedorNombre}
-                                </td>
-                                <td className="px-3 py-2 text-gray-600 dark:text-gray-400">
-                                  {movimiento.tipo}
-                                </td>
-                                <td className="px-3 py-2 text-gray-600 dark:text-gray-400">
-                                  {movimiento.metodoPago}
-                                </td>
-                                <td className="px-3 py-2 text-right text-gray-900 dark:text-gray-100 whitespace-nowrap">
-                                  {formatoMoneda.format(movimiento.importe)}
-                                </td>
-                                <td className="px-3 py-2 text-gray-600 dark:text-gray-400">
-                                  {movimiento.cobradoPorNombre}
-                                </td>
-                                <td className="px-3 py-2 text-gray-600 dark:text-gray-400">
-                                  {movimiento.facturaEstado || "Sin factura"}
-                                </td>
-                              </tr>
-                            ))}
-                          </tbody>
-                        </table>
-                      </div>
-                    )}
+                    <MovimientosPeriodoTable
+                      key={`${rango.desde}|${rango.hasta}|${metodoPago}|${vendedorId}|${sucursalEfectiva ?? ""}|${marcaEfectiva ?? ""}`}
+                      movimientos={reporte.movimientos}
+                    />
                   </div>
                 </div>
 

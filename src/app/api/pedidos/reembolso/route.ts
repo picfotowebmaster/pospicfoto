@@ -36,7 +36,7 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: "No autenticado" }, { status: 401 });
   }
 
-  let body: { id?: string; notas?: string };
+  let body: { id?: string; notas?: string; metodo?: string };
   try {
     body = await request.json();
   } catch {
@@ -47,6 +47,12 @@ export async function POST(request: NextRequest) {
   if (!id || typeof id !== "string") {
     return NextResponse.json({ error: "id requerido" }, { status: 400 });
   }
+
+  const metodosValidos = ["Efectivo", "Tarjeta", "Transferencia", "Depósito"];
+  const metodo =
+    typeof body?.metodo === "string" && metodosValidos.includes(body.metodo)
+      ? body.metodo
+      : "Efectivo";
 
   const column = UUID_RE.test(id) ? "id" : "numero_pedido";
   const { data: pedido, error: fetchErr } = await supabase
@@ -62,10 +68,22 @@ export async function POST(request: NextRequest) {
     );
   }
 
-  const { data, error } = await supabase.rpc("registrar_reembolso", {
+  let { data, error } = await supabase.rpc("registrar_reembolso", {
     p_pedido_id: pedido.id,
     p_notas: body?.notas?.trim() || null,
+    p_metodo: metodo,
   });
+
+  // Compatibilidad mientras la migración 094 no esté aplicada.
+  if (
+    error &&
+    /could not find the function|does not exist|schema cache/i.test(error.message)
+  ) {
+    ({ data, error } = await supabase.rpc("registrar_reembolso", {
+      p_pedido_id: pedido.id,
+      p_notas: body?.notas?.trim() || null,
+    }));
+  }
 
   if (error) {
     return NextResponse.json({ error: error.message }, { status: 400 });

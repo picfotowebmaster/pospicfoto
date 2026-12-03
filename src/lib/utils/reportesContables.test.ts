@@ -372,6 +372,47 @@ describe("construirReporteContable", () => {
     });
   });
 
+  it("agrupa ventas y cobros por sucursal", () => {
+    const nombres = new Map([
+      ["s1", "Palma"],
+      ["s2", "Cuba"],
+    ]);
+    const reporte = construirReporteContable(
+      [
+        pedido({ id: "p1", sucursal_id: "s1" }),
+        pedido({
+          id: "p2",
+          sucursal_id: "s2",
+          total: 200,
+          anticipo: 200,
+          subtotal: 200,
+        }),
+      ],
+      NOVIEMBRE,
+      "",
+      { nombresSucursales: nombres },
+    );
+
+    expect(reporte.porSucursal).toEqual([
+      {
+        sucursalId: "s2",
+        sucursalNombre: "Cuba",
+        pedidos: 1,
+        vendido: 200,
+        cobrado: 200,
+        saldoPendiente: 0,
+      },
+      {
+        sucursalId: "s1",
+        sucursalNombre: "Palma",
+        pedidos: 1,
+        vendido: 116,
+        cobrado: 58,
+        saldoPendiente: 58,
+      },
+    ]);
+  });
+
   it("filtra por vendedor y agrupa sus ventas", () => {
     const nombres = new Map([
       ["v1", "Jessica Herrera"],

@@ -43,6 +43,7 @@ export default function AdminLayout({
     { href: "/admin/clientes", label: "Clientes" },
     { href: "/admin/reportes", label: "Reportes" },
     { href: "/reportes", label: "Contables" },
+    { href: "/caja", label: "Caja" },
     ...(rol === "superadmin"
       ? [
           { href: "/admin/entidades", label: "Datos fiscales" },

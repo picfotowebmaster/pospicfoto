@@ -23,7 +23,7 @@ import {
   type Vendedor,
 } from "@/lib/services/vendedores";
 import { PedidoDetailModal } from "./PedidoDetailModal";
-import type { Pedido, Atributo, AtributoValor, MetodoPago, RutaProduccion, LineaPedidoDraft } from "@/lib/supabase/types";
+import type { Pedido, Atributo, AtributoValor, MetodoPago, PagoPedidoEdicion, RutaProduccion, LineaPedidoDraft } from "@/lib/supabase/types";
 
 const COLOR_PAGO: Record<string, string> = {
   Efectivo: "bg-emerald-500",
@@ -302,6 +302,7 @@ export function TablaPedidos({ pedidos, vendedores, atributosPool, onEstadoCambi
       metodo_pago: MetodoPago;
       ruta: RutaProduccion;
       lineas: LineaPedidoDraft[];
+      pagos: PagoPedidoEdicion[];
     },
   ) {
     await actualizarPedido(pedidoId, data);

@@ -5,16 +5,25 @@ import { Button } from "@/components/ui/Button";
 import { useToast } from "@/components/ui/Toast";
 import { TablaLineas } from "@/app/mostrador/_components/TablaLineas";
 import { LineaPedido } from "@/app/mostrador/_components/LineaPedido";
+import { PagosPedidoEditor } from "./PagosPedidoEditor";
 import { RUTAS_PRODUCCION, METODOS_PAGO } from "@/lib/utils/constantes";
 import { generarIdLocal } from "@/lib/utils/calculos";
 import { redondearA30Min } from "@/lib/utils/pedido";
 import { fetchCatalogo, type Catalogo } from "@/lib/services/catalogo";
+import { fetchPagosPedido } from "@/lib/services/pedidos";
+import {
+  redondear2,
+  resumenMetodoPago,
+  sumarPagos,
+  TOLERANCIA_PAGO,
+} from "@/lib/utils/pagos";
 import type {
   Pedido,
   LineaPedidoDraft,
   Atributo,
   AtributoValor,
   MetodoPago,
+  PagoPedidoEdicion,
   RutaProduccion,
 } from "@/lib/supabase/types";
 
@@ -36,8 +45,44 @@ interface EditPedidoFormProps {
     metodo_pago: MetodoPago;
     ruta: RutaProduccion;
     lineas: LineaPedidoDraft[];
+    pagos: PagoPedidoEdicion[];
   }) => Promise<void>;
   onCancel: () => void;
+}
+
+function completarPagos(
+  pedido: Pedido,
+  cargados: PagoPedidoEdicion[],
+): PagoPedidoEdicion[] {
+  const pagos = [...cargados];
+
+  if (
+    Number(pedido.anticipo) > 0.01 &&
+    !pagos.some((pago) => pago.tipo === "anticipo")
+  ) {
+    pagos.push({
+      tipo: "anticipo",
+      metodo_pago: pedido.metodo_pago,
+      monto: redondear2(Number(pedido.anticipo)),
+    });
+  }
+
+  const saldo = redondear2(
+    Math.max(0, Number(pedido.total) - Number(pedido.anticipo)),
+  );
+  if (
+    pedido.saldo_cobrado &&
+    saldo > 0.01 &&
+    !pagos.some((pago) => pago.tipo === "saldo")
+  ) {
+    pagos.push({
+      tipo: "saldo",
+      metodo_pago: pedido.saldo_metodo_pago ?? pedido.metodo_pago,
+      monto: saldo,
+    });
+  }
+
+  return pagos;
 }
 
 function detalleALinea(
@@ -76,9 +121,7 @@ export function EditPedidoForm({
   const [requiereCorreccion, setRequiereCorreccion] = useState(pedido.requiere_correccion);
   const [ruta, setRuta] = useState<RutaProduccion>((pedido.ruta as RutaProduccion) || "R1");
   const [subtotal, setSubtotal] = useState(pedido.subtotal);
-  const [anticipo, setAnticipo] = useState(pedido.anticipo);
   const [total, setTotal] = useState(pedido.total);
-  const [metodoPago, setMetodoPago] = useState<MetodoPago>(pedido.metodo_pago);
   const { showError } = useToast();
   const [lineas, setLineas] = useState<LineaPedidoDraft[]>(
     detalleALinea(pedido.detalle_pedidos, (pedido.ruta as RutaProduccion) || "R1"),
@@ -87,12 +130,72 @@ export function EditPedidoForm({
   const [editandoLinea, setEditandoLinea] = useState<LineaPedidoDraft | null>(null);
   const [guardando, setGuardando] = useState(false);
   const [catalogo, setCatalogo] = useState<Catalogo | null>(null);
+  const [pagos, setPagos] = useState<PagoPedidoEdicion[]>([]);
+  const [metodoPrevisto, setMetodoPrevisto] = useState<MetodoPago>(
+    pedido.metodo_pago,
+  );
+  const [cargandoPagos, setCargandoPagos] = useState(true);
+  const [errorPagos, setErrorPagos] = useState("");
 
   useEffect(() => {
     fetchCatalogo()
       .then(setCatalogo)
       .catch(() => {});
   }, []);
+
+  useEffect(() => {
+    let ignore = false;
+
+    fetchPagosPedido(pedido.id)
+      .then((rows) => {
+        if (ignore) return;
+        const cargados: PagoPedidoEdicion[] = rows.map((pago) => ({
+          id: pago.id,
+          tipo: pago.tipo,
+          metodo_pago: pago.metodo_pago,
+          monto: Number(pago.monto),
+          cobrado_en: pago.cobrado_en ?? null,
+          cobrado_por: pago.cobrado_por ?? null,
+        }));
+        setPagos(completarPagos(pedido, cargados));
+      })
+      .catch((err: unknown) => {
+        if (ignore) return;
+        setErrorPagos(
+          err instanceof Error
+            ? err.message
+            : "No se pudieron cargar los pagos del pedido.",
+        );
+        setPagos(completarPagos(pedido, []));
+      })
+      .finally(() => {
+        if (!ignore) setCargandoPagos(false);
+      });
+
+    return () => {
+      ignore = true;
+    };
+  }, [pedido]);
+
+  const anticipos = pagos.filter((pago) => pago.tipo === "anticipo");
+  const saldos = pagos.filter((pago) => pago.tipo === "saldo");
+  const anticipo = redondear2(sumarPagos(anticipos));
+  const totalActual = Number(total) || 0;
+  const saldoEsperado = redondear2(Math.max(0, totalActual - anticipo));
+  const saldoRegistrado = redondear2(sumarPagos(saldos));
+  const saldoCuadra =
+    Math.abs(saldoEsperado - saldoRegistrado) <= TOLERANCIA_PAGO;
+  const pagosValidos =
+    !cargandoPagos &&
+    !errorPagos &&
+    anticipo <= totalActual + TOLERANCIA_PAGO &&
+    (pedido.saldo_cobrado ? saldoCuadra : saldos.length === 0);
+  const metodoPrincipal =
+    pagos.length === 0
+      ? metodoPrevisto
+      : anticipos.length > 0
+        ? resumenMetodoPago(anticipos, pedido.metodo_pago)
+        : resumenMetodoPago(saldos, pedido.metodo_pago);
 
   function handleAgregarLinea() {
     setEditandoLinea(null);
@@ -126,6 +229,23 @@ export function EditPedidoForm({
       return;
     }
 
+    if (cargandoPagos) {
+      showError("Espera a que terminen de cargar los pagos del pedido.");
+      return;
+    }
+
+    if (errorPagos) {
+      showError("No se pudieron cargar los pagos. Recarga e intenta de nuevo.");
+      return;
+    }
+
+    if (!pagosValidos) {
+      showError(
+        "Los pagos no cuadran con el total. Revisa el desglose de anticipo y saldo.",
+      );
+      return;
+    }
+
     setGuardando(true);
     try {
       await onSave({
@@ -138,9 +258,10 @@ export function EditPedidoForm({
         subtotal,
         anticipo,
         total,
-        metodo_pago: metodoPago,
+        metodo_pago: metodoPrincipal,
         ruta,
         lineas,
+        pagos,
       });
     } catch (err) {
       showError(
@@ -255,22 +376,6 @@ export function EditPedidoForm({
               ))}
             </select>
           </div>
-          <div>
-            <label className="block text-xs font-medium text-gray-500 mb-1">
-              Método de Pago
-            </label>
-            <select
-              value={metodoPago}
-              onChange={(e) => setMetodoPago(e.target.value as MetodoPago)}
-              className="w-full border border-gray-300 rounded-lg px-2.5 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 bg-white"
-            >
-              {METODOS_PAGO.map((m) => (
-                <option key={m.value} value={m.value}>
-                  {m.label}
-                </option>
-              ))}
-            </select>
-          </div>
         </div>
         <div className="grid grid-cols-3 gap-3">
           <div>
@@ -290,14 +395,9 @@ export function EditPedidoForm({
             <label className="block text-xs font-medium text-gray-500 mb-1">
               Anticipo ($)
             </label>
-            <input
-              type="number"
-              min={0}
-              step={0.01}
-              value={anticipo || ""}
-              onChange={(e) => setAnticipo(Number(e.target.value))}
-              className="w-full border border-gray-300 rounded-lg px-2.5 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
-            />
+            <div className="w-full rounded-lg border border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800 px-2.5 py-1.5 text-sm text-gray-700 dark:text-gray-200">
+              ${anticipo.toFixed(2)}
+            </div>
           </div>
           <div>
             <label className="block text-xs font-medium text-gray-500 mb-1">
@@ -312,6 +412,55 @@ export function EditPedidoForm({
               className="w-full border border-gray-300 rounded-lg px-2.5 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
             />
           </div>
+        </div>
+
+        <div className="border-t border-gray-100 dark:border-gray-700 pt-3 space-y-2">
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-semibold text-gray-600 dark:text-gray-300">
+              Pagos registrados
+            </span>
+            {cargandoPagos && (
+              <span className="text-xs text-gray-400">Cargando...</span>
+            )}
+          </div>
+          {errorPagos ? (
+            <p className="text-xs text-red-600 dark:text-red-400">
+              {errorPagos}
+            </p>
+          ) : cargandoPagos ? (
+            <p className="text-xs text-gray-400 dark:text-gray-500">
+              Cargando pagos...
+            </p>
+          ) : (
+            <>
+              {pagos.length === 0 && (
+                <div>
+                  <label className="block text-xs font-medium text-gray-500 mb-1">
+                    Método previsto
+                  </label>
+                  <select
+                    value={metodoPrevisto}
+                    onChange={(e) =>
+                      setMetodoPrevisto(e.target.value as MetodoPago)
+                    }
+                    className="w-full border border-gray-300 rounded-lg px-2.5 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 bg-white"
+                  >
+                    {METODOS_PAGO.map((m) => (
+                      <option key={m.value} value={m.value}>
+                        {m.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
+              <PagosPedidoEditor
+                pagos={pagos}
+                onChange={setPagos}
+                total={totalActual}
+                saldoCobrado={Boolean(pedido.saldo_cobrado)}
+              />
+            </>
+          )}
         </div>
       </div>
 

@@ -179,3 +179,46 @@ export async function obtenerPedidosReporte(
 
   return pedidos;
 }
+
+export interface ReembolsoPendienteRow {
+  id: string;
+  numero_pedido: string | null;
+  cliente_nombre: string;
+  sucursal_id: string | null;
+  marca_id: string | null;
+  cajero_id: string | null;
+  cancelado_por: string | null;
+  cancelado_en: string | null;
+  fecha_recepcion: string;
+  reembolso_estado: string | null;
+  reembolso_monto: number | null;
+}
+
+const CAMPOS_REEMBOLSOS =
+  "id, numero_pedido, cliente_nombre, sucursal_id, marca_id, cajero_id, cancelado_por, cancelado_en, fecha_recepcion, reembolso_estado, reembolso_monto";
+
+export async function obtenerReembolsosPendientes(
+  sucursalId?: string | null,
+  marcaId?: string | null,
+): Promise<ReembolsoPendienteRow[]> {
+  let consulta = supabase
+    .from("pedidos")
+    .select(CAMPOS_REEMBOLSOS)
+    .eq("reembolso_estado", "pendiente")
+    .gt("reembolso_monto", 0)
+    .order("cancelado_en", { ascending: true, nullsFirst: true });
+
+  if (sucursalId) {
+    consulta = consulta.eq("sucursal_id", sucursalId);
+  }
+
+  if (marcaId) {
+    consulta = consulta.eq("marca_id", marcaId);
+  }
+
+  const { data, error } = await consulta;
+
+  if (error) throw error;
+
+  return (data ?? []) as unknown as ReembolsoPendienteRow[];
+}

@@ -51,6 +51,7 @@ describe("listarGastosCaja", () => {
           categoria: "Insumos",
           monto: "30.00",
           fecha: "2026-11-10",
+          tipo: "gasto",
           registrado_por: "u1",
           created_at: "2026-11-10T15:00:00.000Z",
           anulado: false,
@@ -95,6 +96,7 @@ describe("crearGastoCaja", () => {
       categoria: "Insumos",
       monto: 30,
       fecha: "2026-11-10",
+      tipo: "gasto",
     });
   });
 });

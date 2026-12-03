@@ -4,6 +4,17 @@ import { useReportesContables } from "./useReportesContables";
 
 vi.mock("@/lib/services/reportesContables", () => ({
   obtenerPedidosReporte: vi.fn(),
+  obtenerReembolsosPendientes: vi.fn().mockResolvedValue([]),
+}));
+
+vi.mock("@/lib/services/caja", () => ({
+  obtenerResumenEfectivoPeriodo: vi.fn().mockResolvedValue([]),
+}));
+
+vi.mock("@/lib/services/gastos", () => ({
+  listarGastosCaja: vi.fn().mockResolvedValue([]),
+  crearGastoCaja: vi.fn(),
+  anularGastoCaja: vi.fn(),
 }));
 
 vi.mock("@/lib/services/vendedores", () => ({
@@ -50,6 +61,7 @@ vi.mock("@/lib/services/marcas", () => ({
 }));
 
 import { obtenerPedidosReporte } from "@/lib/services/reportesContables";
+import { listarGastosCaja } from "@/lib/services/gastos";
 import { listarVendedores } from "@/lib/services/vendedores";
 import { listarSucursales } from "@/lib/services/sucursales";
 import { listarMarcas } from "@/lib/services/marcas";
@@ -89,6 +101,21 @@ describe("useReportesContables por sucursal", () => {
         cajero_id: "v2",
       },
     ]);
+    vi.mocked(listarGastosCaja).mockResolvedValue([
+      {
+        id: "g1",
+        sucursal_id: "suc-1",
+        concepto: "Gasto de Palma",
+        categoria: null,
+        monto: 10,
+        fecha: "2026-11-10",
+        tipo: "gasto",
+        registrado_por: null,
+        registrado_por_nombre: null,
+        created_at: "2026-11-10T15:00:00.000Z",
+        anulado: false,
+      },
+    ]);
 
     const { result } = renderHook(() =>
       useReportesContables({
@@ -114,6 +141,15 @@ describe("useReportesContables por sucursal", () => {
     expect(result.current.reporte.movimientos).toHaveLength(2);
     expect(result.current.sucursalEfectiva).toBe("suc-1");
     expect(result.current.marcaEfectiva).toBe("mar-1");
+    expect(listarGastosCaja).toHaveBeenCalledWith(
+      expect.objectContaining({ desde: expect.any(String) }),
+      "suc-1",
+      ["gasto"],
+    );
+
+    await waitFor(() => {
+      expect(result.current.gastosPorSucursal.get("suc-1")).toBe(10);
+    });
   });
 
   it("no filtra por sucursal cuando el rol ve todo", async () => {

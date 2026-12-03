@@ -1,11 +1,18 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { obtenerPedidosReporte } from "@/lib/services/reportesContables";
+import {
+  obtenerPedidosReporte,
+  obtenerReembolsosPendientes,
+  type ReembolsoPendienteRow,
+} from "@/lib/services/reportesContables";
 import {
   construirReporteContable,
+  diasPendientes,
   type PedidoReporteContable,
+  type ReembolsoPendiente,
 } from "@/lib/utils/reportesContables";
+import { fechaNegocio } from "@/lib/utils/fechas";
 import {
   calcularRangoPeriodo,
   type PeriodoKey,
@@ -30,8 +37,13 @@ import {
   listarGastosCaja,
   type NuevoGastoCaja,
 } from "@/lib/services/gastos";
-import { obtenerCobradoEfectivoCaja } from "@/lib/services/caja";
-import type { GastoCaja, Marca, Sucursal } from "@/lib/supabase/types";
+import { obtenerResumenEfectivoPeriodo } from "@/lib/services/caja";
+import type {
+  GastoCaja,
+  Marca,
+  ResumenEfectivoSucursal,
+  Sucursal,
+} from "@/lib/supabase/types";
 
 interface OpcionesReportesContables {
   sucursalFijo?: string | null;
@@ -58,13 +70,25 @@ export function useReportesContables(
   const [marcaSeleccionada, setMarcaSeleccionadaState] = useState("");
   const [pedidos, setPedidos] = useState<PedidoReporteContable[]>([]);
   const [gastos, setGastos] = useState<GastoCaja[]>([]);
-  const [cobradoEfectivoCaja, setCobradoEfectivoCaja] = useState(0);
+  const [resumenEfectivo, setResumenEfectivo] = useState<
+    ResumenEfectivoSucursal[]
+  >([]);
+  const [errorResumenEfectivo, setErrorResumenEfectivo] = useState<
+    string | null
+  >(null);
   const [cargando, setCargando] = useState(true);
   const [gastosCargando, setGastosCargando] = useState(true);
+  const [resumenCargando, setResumenCargando] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [errorGastos, setErrorGastos] = useState<string | null>(null);
+  const [reembolsosRaw, setReembolsosRaw] = useState<ReembolsoPendienteRow[]>(
+    [],
+  );
+  const [reembolsosCargando, setReembolsosCargando] = useState(true);
+  const [errorReembolsos, setErrorReembolsos] = useState<string | null>(null);
   const [trigger, setTrigger] = useState(0);
   const [gastosTrigger, setGastosTrigger] = useState(0);
+  const [reembolsosTrigger, setReembolsosTrigger] = useState(0);
 
   const sucursalEfectiva = restringido
     ? (sucursalFijo ?? null)
@@ -166,20 +190,14 @@ export function useReportesContables(
     if (!rangoValido || sinAlcance) return;
     let ignore = false;
 
-    Promise.all([
-      listarGastosCaja(
-        { desde: rango.desde, hasta: rango.hasta },
-        sucursalEfectiva ?? undefined,
-      ),
-      obtenerCobradoEfectivoCaja(
-        { desde: rango.desde, hasta: rango.hasta },
-        sucursalEfectiva ?? undefined,
-      ),
-    ])
-      .then(([dataGastos, dataEfectivo]) => {
+    listarGastosCaja(
+      { desde: rango.desde, hasta: rango.hasta },
+      sucursalEfectiva ?? undefined,
+      ["gasto"],
+    )
+      .then((dataGastos) => {
         if (ignore) return;
         setGastos(dataGastos);
-        setCobradoEfectivoCaja(dataEfectivo);
         setErrorGastos(null);
         setGastosCargando(false);
       })
@@ -191,7 +209,6 @@ export function useReportesContables(
           "Error al cargar los gastos de caja.";
         setErrorGastos(mensaje);
         setGastos([]);
-        setCobradoEfectivoCaja(0);
         setGastosCargando(false);
       });
 
@@ -207,6 +224,79 @@ export function useReportesContables(
     gastosTrigger,
   ]);
 
+  useEffect(() => {
+    if (!rangoValido || sinAlcance) return;
+    let ignore = false;
+
+    obtenerResumenEfectivoPeriodo(
+      { desde: rango.desde, hasta: rango.hasta },
+      sucursalEfectiva ?? undefined,
+    )
+      .then((data) => {
+        if (ignore) return;
+        setResumenEfectivo(data);
+        setErrorResumenEfectivo(null);
+        setResumenCargando(false);
+      })
+      .catch((err: unknown) => {
+        if (ignore) return;
+        const mensaje =
+          (err instanceof Error && err.message) ||
+          ((err as Record<string, unknown>)?.message as string) ||
+          "Error al cargar el efectivo de caja.";
+        setErrorResumenEfectivo(mensaje);
+        setResumenEfectivo([]);
+        setResumenCargando(false);
+      });
+
+    return () => {
+      ignore = true;
+    };
+  }, [
+    rango.desde,
+    rango.hasta,
+    rangoValido,
+    sucursalEfectiva,
+    sinAlcance,
+    gastosTrigger,
+  ]);
+
+  useEffect(() => {
+    if (sinAlcance) return;
+
+    let ignore = false;
+
+    obtenerReembolsosPendientes(
+      sucursalEfectiva ?? undefined,
+      marcaEfectiva ?? undefined,
+    )
+      .then((data) => {
+        if (ignore) return;
+        setReembolsosRaw(data);
+        setErrorReembolsos(null);
+        setReembolsosCargando(false);
+      })
+      .catch((err: unknown) => {
+        if (ignore) return;
+        const mensaje =
+          (err instanceof Error && err.message) ||
+          ((err as Record<string, unknown>)?.message as string) ||
+          "Error al cargar los reembolsos pendientes.";
+        setErrorReembolsos(mensaje);
+        setReembolsosRaw([]);
+        setReembolsosCargando(false);
+      });
+
+    return () => {
+      ignore = true;
+    };
+  }, [
+    sucursalEfectiva,
+    marcaEfectiva,
+    sinAlcance,
+    reembolsosTrigger,
+  ]);
+
   const nombresVendedores = useMemo(
     () => indexarVendedores(vendedores),
     [vendedores],
@@ -218,6 +308,45 @@ export function useReportesContables(
   );
 
   const nombresMarcas = useMemo(() => indexarMarcas(marcas), [marcas]);
+
+  const reembolsosPendientes = useMemo<ReembolsoPendiente[]>(() => {
+    const hoy = fechaNegocio();
+    return reembolsosRaw.map((reembolso) => {
+      const fechaCancelacion = reembolso.cancelado_en
+        ? fechaNegocio(reembolso.cancelado_en)
+        : fechaNegocio(reembolso.fecha_recepcion);
+      return {
+        id: reembolso.id,
+        numeroPedido: reembolso.numero_pedido,
+        clienteNombre: reembolso.cliente_nombre,
+        monto: Number(reembolso.reembolso_monto ?? 0),
+        fechaCancelacion,
+        diasPendiente: diasPendientes(fechaCancelacion, hoy),
+        sucursalNombre:
+          nombresSucursales.get(reembolso.sucursal_id ?? "") ?? "Sin sucursal",
+        marcaNombre: nombresMarcas.get(reembolso.marca_id ?? "") ?? "Sin marca",
+        vendedorNombre:
+          nombresVendedores.get(reembolso.cajero_id ?? "") ?? "Sin vendedor",
+        canceladoPorNombre: reembolso.cancelado_por
+          ? (nombresVendedores.get(reembolso.cancelado_por) ?? "—")
+          : "—",
+      };
+    });
+  }, [
+    reembolsosRaw,
+    nombresSucursales,
+    nombresMarcas,
+    nombresVendedores,
+  ]);
+
+  const totalReembolsosPendientes = useMemo(
+    () =>
+      reembolsosPendientes.reduce(
+        (suma, reembolso) => suma + reembolso.monto,
+        0,
+      ),
+    [reembolsosPendientes],
+  );
 
   const vendedorEfectivo = restringido ? "" : vendedorId;
 
@@ -248,15 +377,60 @@ export function useReportesContables(
     [gastos],
   );
 
+  const gastosPorSucursal = useMemo(() => {
+    const grupos = new Map<string, number>();
+    for (const gasto of gastos) {
+      if (gasto.anulado) continue;
+      grupos.set(
+        gasto.sucursal_id,
+        (grupos.get(gasto.sucursal_id) ?? 0) + Number(gasto.monto ?? 0),
+      );
+    }
+    return grupos;
+  }, [gastos]);
+
+  const resumenEfectivoTotales = useMemo(
+    () =>
+      resumenEfectivo.reduce(
+        (acumulado, fila) => ({
+          efectivo_cobrado:
+            acumulado.efectivo_cobrado + fila.efectivo_cobrado,
+          efectivo_cancelados:
+            acumulado.efectivo_cancelados + fila.efectivo_cancelados,
+          ingresos: acumulado.ingresos + fila.ingresos,
+          gastos: acumulado.gastos + fila.gastos,
+          retiros: acumulado.retiros + fila.retiros,
+          reembolsos_efectivo:
+            acumulado.reembolsos_efectivo + fila.reembolsos_efectivo,
+          reembolsos_sin_metodo:
+            acumulado.reembolsos_sin_metodo + fila.reembolsos_sin_metodo,
+          neto: acumulado.neto + fila.neto,
+        }),
+        {
+          efectivo_cobrado: 0,
+          efectivo_cancelados: 0,
+          ingresos: 0,
+          gastos: 0,
+          retiros: 0,
+          reembolsos_efectivo: 0,
+          reembolsos_sin_metodo: 0,
+          neto: 0,
+        },
+      ),
+    [resumenEfectivo],
+  );
+
   const crearGasto = useCallback(async (gasto: NuevoGastoCaja) => {
     await crearGastoCaja(gasto);
     setGastosCargando(true);
+    setResumenCargando(true);
     setGastosTrigger((valor) => valor + 1);
   }, []);
 
   const anularGasto = useCallback(async (id: string) => {
     await anularGastoCaja(id);
     setGastosCargando(true);
+    setResumenCargando(true);
     setGastosTrigger((valor) => valor + 1);
   }, []);
 
@@ -268,6 +442,7 @@ export function useReportesContables(
       setError(null);
       setCargando(true);
       setGastosCargando(true);
+      setResumenCargando(true);
 
       if (
         opcion === "personalizado" &&
@@ -289,6 +464,7 @@ export function useReportesContables(
         valor !== "" && hastaCustom !== "" && valor <= hastaCustom;
       setCargando(valido);
       setGastosCargando(valido);
+      setResumenCargando(valido);
       if (!valido) setPedidos([]);
     },
     [hastaCustom],
@@ -302,6 +478,7 @@ export function useReportesContables(
         valor !== "" && desdeCustom !== "" && desdeCustom <= valor;
       setCargando(valido);
       setGastosCargando(valido);
+      setResumenCargando(valido);
       if (!valido) setPedidos([]);
     },
     [desdeCustom],
@@ -323,6 +500,8 @@ export function useReportesContables(
       setError(null);
       setCargando(rangoValido);
       setGastosCargando(rangoValido);
+      setResumenCargando(rangoValido);
+      setReembolsosCargando(rangoValido);
     },
     [restringido, rangoValido],
   );
@@ -335,6 +514,8 @@ export function useReportesContables(
       setError(null);
       setCargando(rangoValido);
       setGastosCargando(rangoValido);
+      setResumenCargando(rangoValido);
+      setReembolsosCargando(rangoValido);
     },
     [restringido, rangoValido],
   );
@@ -343,9 +524,12 @@ export function useReportesContables(
     if (!rangoValido || sinAlcance) return;
     setCargando(true);
     setGastosCargando(true);
+    setResumenCargando(true);
+    setReembolsosCargando(true);
     setError(null);
     setTrigger((valor) => valor + 1);
     setGastosTrigger((valor) => valor + 1);
+    setReembolsosTrigger((valor) => valor + 1);
   }, [rangoValido, sinAlcance]);
 
   return {
@@ -382,10 +566,18 @@ export function useReportesContables(
     recargar,
     gastos,
     totalGastos,
-    cobradoEfectivoCaja,
+    gastosPorSucursal,
     gastosCargando: sinAlcance ? false : gastosCargando,
     errorGastos,
     crearGasto,
     anularGasto,
+    resumenEfectivo: sinAlcance ? [] : resumenEfectivo,
+    resumenEfectivoTotales,
+    resumenCargando: sinAlcance ? false : resumenCargando,
+    errorResumenEfectivo: sinAlcance ? null : errorResumenEfectivo,
+    reembolsosPendientes: sinAlcance ? [] : reembolsosPendientes,
+    totalReembolsosPendientes: sinAlcance ? 0 : totalReembolsosPendientes,
+    reembolsosCargando: sinAlcance ? false : reembolsosCargando,
+    errorReembolsos: sinAlcance ? null : errorReembolsos,
   };
 }

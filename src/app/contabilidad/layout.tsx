@@ -23,6 +23,7 @@ export default function ContabilidadLayout({
       ? [{ href: "/contabilidad/pedidos", label: "Facturas" }]
       : []),
     { href: "/reportes", label: "Reportes contables" },
+    { href: "/caja", label: "Corte de caja" },
   ];
 
   return (

@@ -1,8 +1,11 @@
 import { supabase } from "../supabase/client";
-import type { GastoCaja } from "../supabase/types";
+import type { GastoCaja, TipoMovimientoCaja } from "../supabase/types";
 import type { RangoReporte } from "../utils/reportesContables";
 
 const CAMPOS =
+  "id, sucursal_id, concepto, categoria, monto, fecha, tipo, registrado_por, created_at, anulado, anulado_por, anulado_en, registrado:profiles!gastos_caja_registrado_por_fkey(nombre)";
+
+const CAMPOS_LEGACY =
   "id, sucursal_id, concepto, categoria, monto, fecha, registrado_por, created_at, anulado, anulado_por, anulado_en, registrado:profiles!gastos_caja_registrado_por_fkey(nombre)";
 
 interface GastoCajaRow extends Omit<GastoCaja, "registrado_por_nombre"> {
@@ -17,17 +20,29 @@ function normalizar(row: GastoCajaRow): GastoCaja {
   return {
     ...row,
     monto: Number(row.monto),
+    tipo: row.tipo ?? "gasto",
     registrado_por_nombre: registrado?.nombre ?? null,
   };
 }
 
-export async function listarGastosCaja(
+function esErrorColumnaTipo(error: { message?: string } | null): boolean {
+  return Boolean(
+    error?.message &&
+      /column .*\.tipo does not exist|column .*tipo.*does not exist/i.test(
+        error.message,
+      ),
+  );
+}
+
+async function consultarGastos(
+  campos: string,
   rango: RangoReporte,
   sucursalId?: string | null,
+  tipos?: TipoMovimientoCaja[],
 ): Promise<GastoCaja[]> {
   let consulta = supabase
     .from("gastos_caja")
-    .select(CAMPOS)
+    .select(campos)
     .gte("fecha", rango.desde)
     .lte("fecha", rango.hasta);
 
@@ -35,7 +50,49 @@ export async function listarGastosCaja(
     consulta = consulta.eq("sucursal_id", sucursalId);
   }
 
+  if (tipos && tipos.length > 0) {
+    consulta = consulta.in("tipo", tipos);
+  }
+
   const { data, error } = await consulta.order("fecha", { ascending: true });
+
+  if (error) {
+    if (esErrorColumnaTipo(error)) {
+      return consultarGastos(CAMPOS_LEGACY, rango, sucursalId);
+    }
+    throw error;
+  }
+
+  return ((data ?? []) as unknown as GastoCajaRow[]).map(normalizar);
+}
+
+export async function listarGastosCaja(
+  rango: RangoReporte,
+  sucursalId?: string | null,
+  tipos?: TipoMovimientoCaja[],
+): Promise<GastoCaja[]> {
+  return consultarGastos(CAMPOS, rango, sucursalId, tipos);
+}
+
+export async function listarMovimientosCaja(
+  fecha: string,
+  sucursalId: string,
+): Promise<GastoCaja[]> {
+  let { data, error } = await supabase
+    .from("gastos_caja")
+    .select(CAMPOS)
+    .eq("sucursal_id", sucursalId)
+    .eq("fecha", fecha)
+    .order("created_at", { ascending: true });
+
+  if (esErrorColumnaTipo(error)) {
+    ({ data, error } = await supabase
+      .from("gastos_caja")
+      .select(CAMPOS_LEGACY)
+      .eq("sucursal_id", sucursalId)
+      .eq("fecha", fecha)
+      .order("created_at", { ascending: true }));
+  }
 
   if (error) throw error;
 
@@ -48,16 +105,30 @@ export interface NuevoGastoCaja {
   categoria: string | null;
   monto: number;
   fecha: string;
+  tipo?: TipoMovimientoCaja;
 }
 
 export async function crearGastoCaja(gasto: NuevoGastoCaja): Promise<void> {
-  const { error } = await supabase.from("gastos_caja").insert({
+  const base = {
     sucursal_id: gasto.sucursal_id,
     concepto: gasto.concepto.trim(),
     categoria: gasto.categoria,
     monto: gasto.monto,
     fecha: gasto.fecha,
+  };
+
+  const { error } = await supabase.from("gastos_caja").insert({
+    ...base,
+    tipo: gasto.tipo ?? "gasto",
   });
+
+  if (esErrorColumnaTipo(error)) {
+    const { error: errorLegacy } = await supabase
+      .from("gastos_caja")
+      .insert(base);
+    if (errorLegacy) throw errorLegacy;
+    return;
+  }
 
   if (error) throw error;
 }

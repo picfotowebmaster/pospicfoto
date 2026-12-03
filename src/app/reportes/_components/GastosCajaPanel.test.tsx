@@ -13,6 +13,7 @@ function gasto(overrides: Partial<GastoCaja> = {}): GastoCaja {
     categoria: "Insumos",
     monto: 30,
     fecha: "2026-11-10",
+    tipo: "gasto",
     registrado_por: "u1",
     registrado_por_nombre: "Jessica",
     created_at: "2026-11-10T15:00:00.000Z",
@@ -61,6 +62,37 @@ describe("GastosCajaPanel", () => {
         monto: 30,
       }),
     );
+  });
+
+  it("muestra sucursal y subtotales cuando no hay sucursal fija", () => {
+    renderPanel({
+      sucursalFijaId: null,
+      sucursales: [
+        { id: "suc-1", nombre: "Palma", codigo: "PAL" },
+        { id: "suc-2", nombre: "Cuba", codigo: "CUB" },
+      ],
+      gastos: [
+        gasto({
+          id: "g1",
+          sucursal_id: "suc-1",
+          concepto: "Gasto Palma",
+          monto: 10,
+        }),
+        gasto({
+          id: "g2",
+          sucursal_id: "suc-2",
+          concepto: "Gasto Cuba",
+          monto: 30,
+        }),
+      ],
+      totalGastos: 40,
+    });
+
+    expect(screen.getByText("Sucursal")).toBeInTheDocument();
+    expect(screen.getByText("Subtotal Palma")).toBeInTheDocument();
+    expect(screen.getByText("Subtotal Cuba")).toBeInTheDocument();
+    expect(screen.getAllByText("$10.00").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("$30.00").length).toBeGreaterThan(0);
   });
 
   it("muestra el error de la anulación dentro del modal", async () => {

@@ -6,6 +6,7 @@ import {
   validarPreciosLineas,
   PrecioDesactualizadoError,
   fetchPedido,
+  fetchPagosPedido,
   fetchPedidosPorEstado,
   cancelarVenta,
   listarPedidos,
@@ -764,6 +765,42 @@ describe("actualizarPedido", () => {
     });
   });
 
+  it("envía los pagos por pago al RPC", async () => {
+    vi.mocked(supabase.rpc).mockResolvedValue({
+      data: { ok: true },
+      error: null,
+    } as never);
+
+    await actualizarPedido("p1", {
+      cliente_nombre: "Updated",
+      fecha_entrega: "2026-08-01",
+      hora_entrega: "10:00",
+      requiere_correccion: false,
+      subtotal: 200,
+      anticipo: 100,
+      total: 200,
+      metodo_pago: "Transferencia",
+      ruta: "R1",
+      lineas: [],
+      pagos: [
+        { id: "pg1", tipo: "anticipo", metodo_pago: "Efectivo", monto: 100 },
+        { tipo: "saldo", metodo_pago: "Transferencia", monto: 100 },
+      ],
+    });
+
+    expect(supabase.rpc).toHaveBeenCalledWith(
+      "actualizar_pedido",
+      expect.objectContaining({
+        p_pedido: expect.objectContaining({
+          pagos: [
+            { id: "pg1", tipo: "anticipo", metodo_pago: "Efectivo", monto: 100 },
+            { tipo: "saldo", metodo_pago: "Transferencia", monto: 100 },
+          ],
+        }),
+      }),
+    );
+  });
+
   it("propaga el error del RPC (por ejemplo, permisos)", async () => {
     vi.mocked(supabase.rpc).mockResolvedValue({
       data: null,
@@ -891,27 +928,76 @@ describe("buscarClientes", () => {
 describe("liquidarSaldo", () => {
   beforeEach(() => vi.clearAllMocks());
 
-  it("marca el saldo como cobrado con método y cobrador", async () => {
-    const b = qb("maybeSingle", { id: "p1" });
+  it("registra el saldo como pago y usa el RPC de saldo", async () => {
+    const b = qb("maybeSingle", {
+      total: 200,
+      anticipo: 140,
+      saldo_cobrado: false,
+    });
     vi.mocked(supabase.from).mockReturnValue(b as ReturnType<typeof supabase.from>);
+    vi.mocked(supabase.rpc).mockResolvedValue({ data: null, error: null });
+
     await liquidarSaldo("p1", "Tarjeta", "usuario-1");
-    expect(b.update).toHaveBeenCalledWith(
-      expect.objectContaining({
-        saldo_cobrado: true,
-        saldo_metodo_pago: "Tarjeta",
-        saldo_cobrado_por: "usuario-1",
-      }),
-    );
+
+    expect(b.select).toHaveBeenCalledWith("total, anticipo, saldo_cobrado");
     expect(b.eq).toHaveBeenCalledWith("id", "p1");
-    expect(b.eq).toHaveBeenCalledWith("saldo_cobrado", false);
+    expect(supabase.rpc).toHaveBeenCalledWith("registrar_pagos_saldo", {
+      p_pedido_id: "p1",
+      p_pagos: [{ metodo: "Tarjeta", monto: 60 }],
+      p_cobrado_por: "usuario-1",
+    });
   });
 
   it("rechaza una doble liquidación", async () => {
-    const b = qb("maybeSingle", null);
+    const b = qb("maybeSingle", {
+      total: 200,
+      anticipo: 140,
+      saldo_cobrado: true,
+    });
     vi.mocked(supabase.from).mockReturnValue(b as ReturnType<typeof supabase.from>);
     await expect(liquidarSaldo("p1", "Efectivo", null)).rejects.toThrow(
       "El saldo ya fue cobrado o el pedido no existe.",
     );
+  });
+
+  it("rechaza un pedido sin saldo pendiente", async () => {
+    const b = qb("maybeSingle", {
+      total: 200,
+      anticipo: 200,
+      saldo_cobrado: false,
+    });
+    vi.mocked(supabase.from).mockReturnValue(b as ReturnType<typeof supabase.from>);
+    await expect(liquidarSaldo("p1", "Efectivo", null)).rejects.toThrow(
+      "El pedido no tiene saldo pendiente.",
+    );
+  });
+});
+
+describe("fetchPagosPedido", () => {
+  beforeEach(() => vi.clearAllMocks());
+
+  it("consulta los pagos del pedido", async () => {
+    const pagos = [
+      {
+        id: "pg1",
+        pedido_id: "p1",
+        tipo: "saldo",
+        metodo_pago: "Efectivo",
+        monto: 400,
+        cobrado_por: null,
+        cobrado_en: "2026-12-02T22:00:43.015082+00:00",
+      },
+    ];
+    const b = qb("order", pagos);
+    vi.mocked(supabase.from).mockReturnValue(b as ReturnType<typeof supabase.from>);
+
+    const resultado = await fetchPagosPedido("p1");
+
+    expect(b.select).toHaveBeenCalledWith(
+      "id, pedido_id, tipo, metodo_pago, monto, cobrado_por, cobrado_en, created_at",
+    );
+    expect(b.eq).toHaveBeenCalledWith("pedido_id", "p1");
+    expect(resultado).toEqual(pagos);
   });
 });
 

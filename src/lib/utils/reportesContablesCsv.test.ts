@@ -123,6 +123,7 @@ describe("filasResumenContable con gastos de caja", () => {
       categoria: "Insumos",
       monto: 30,
       fecha: "2026-11-10",
+      tipo: "gasto",
       registrado_por: "v1",
       registrado_por_nombre: "Jessica Herrera",
       created_at: "2026-11-10T15:00:00.000Z",
@@ -135,6 +136,7 @@ describe("filasResumenContable con gastos de caja", () => {
       categoria: null,
       monto: 20,
       fecha: "2026-11-11",
+      tipo: "gasto",
       registrado_por: "v1",
       registrado_por_nombre: "Jessica Herrera",
       created_at: "2026-11-11T15:00:00.000Z",
@@ -147,6 +149,7 @@ describe("filasResumenContable con gastos de caja", () => {
       categoria: null,
       monto: 99,
       fecha: "2026-11-12",
+      tipo: "gasto",
       registrado_por: "v1",
       registrado_por_nombre: "Jessica Herrera",
       created_at: "2026-11-12T15:00:00.000Z",
@@ -154,12 +157,57 @@ describe("filasResumenContable con gastos de caja", () => {
     },
   ];
 
+  const resumenEfectivo = [
+    {
+      sucursal_id: "suc-1",
+      efectivo_cobrado: 250,
+      efectivo_cancelados: 25,
+      ingresos: 0,
+      gastos: 50,
+      retiros: 0,
+      reembolsos_efectivo: 0,
+      reembolsos_sin_metodo: 10,
+      neto: 200,
+    },
+  ];
+
   it("agrega resumen de efectivo y detalle solo de gastos activos", () => {
-    const filas = filasResumenContable(reporte, meta, gastos, 250);
+    const filas = filasResumenContable(
+      reporte,
+      meta,
+      gastos,
+      resumenEfectivo,
+    );
 
     expect(filas).toContainEqual(["Efectivo cobrado", "250.00"]);
+    expect(filas).toContainEqual(["— Ventas canceladas", "25.00"]);
+    expect(filas).toContainEqual(["— Efectivo vigente", "225.00"]);
+    expect(filas).toContainEqual(["Ingresos de caja", "0.00"]);
     expect(filas).toContainEqual(["Gastos de caja", "50.00"]);
-    expect(filas).toContainEqual(["Efectivo en caja", "200.00"]);
+    expect(filas).toContainEqual(["Retiros/entregas", "0.00"]);
+    expect(filas).toContainEqual(["Reembolsos en efectivo", "0.00"]);
+    expect(filas).toContainEqual([
+      "Reembolsos sin método (no restados)",
+      "10.00",
+    ]);
+    expect(filas).toContainEqual(["Efectivo neto del periodo", "200.00"]);
+    expect(filas).not.toContainEqual(["Efectivo en caja", "200.00"]);
+    expect(filas).toContainEqual([
+      "Palma",
+      1,
+      "116.00",
+      "116.00",
+      "50.00",
+      "66.00",
+    ]);
+    expect(filas).toContainEqual([
+      "Totales",
+      1,
+      "116.00",
+      "116.00",
+      "50.00",
+      "66.00",
+    ]);
     expect(filas).toContainEqual(["Gastos de caja del periodo"]);
     expect(filas).toContainEqual([
       "2026-11-10",
@@ -178,12 +226,62 @@ describe("filasResumenContable con gastos de caja", () => {
     expect(filas).toContainEqual(["Totales", "", "", "50.00", ""]);
   });
 
+  it("incluye una sucursal que solo tiene gastos", () => {
+    const gastoCuba: GastoCaja = {
+      id: "g-cuba",
+      sucursal_id: "suc-2",
+      concepto: "Gasto Cuba",
+      categoria: null,
+      monto: 15,
+      fecha: "2026-11-10",
+      tipo: "gasto",
+      registrado_por: null,
+      registrado_por_nombre: null,
+      created_at: "2026-11-10T15:00:00.000Z",
+      anulado: false,
+    };
+
+    const filas = filasResumenContable(
+      reporte,
+      meta,
+      [gastoCuba],
+      [],
+      false,
+      new Map([
+        ["suc-1", "Palma"],
+        ["suc-2", "Cuba"],
+      ]),
+    );
+
+    expect(filas).toContainEqual([
+      "Cuba",
+      0,
+      "0.00",
+      "0.00",
+      "15.00",
+      "-15.00",
+    ]);
+    expect(filas).toContainEqual([
+      "Palma",
+      1,
+      "116.00",
+      "116.00",
+      "0.00",
+      "116.00",
+    ]);
+  });
+
   it("genera el CSV dedicado de gastos con estado y total activo", () => {
-    const filas = filasGastosCaja(gastos, meta);
+    const filas = filasGastosCaja(
+      gastos,
+      meta,
+      new Map([["suc-1", "Palma"]]),
+    );
 
     expect(filas[0]).toEqual(["Reporte contable de corte"]);
     expect(filas).toContainEqual([
       "Fecha",
+      "Sucursal",
       "Concepto",
       "Categoría",
       "Monto",
@@ -192,14 +290,25 @@ describe("filasResumenContable con gastos de caja", () => {
     ]);
     expect(filas).toContainEqual([
       "2026-11-12",
+      "Palma",
       "Gasto anulado",
       "",
       "99.00",
       "Anulado",
       "Jessica Herrera",
     ]);
+    expect(filas).toContainEqual([
+      "Subtotal",
+      "Palma",
+      "",
+      "",
+      "50.00",
+      "",
+      "",
+    ]);
     expect(filas[filas.length - 1]).toEqual([
       "Totales",
+      "",
       "",
       "",
       "50.00",
@@ -213,12 +322,12 @@ describe("filasResumenContable con gastos de caja", () => {
       reporte,
       { ...meta, metodoPago: "Tarjeta" },
       gastos,
-      250,
+      resumenEfectivo,
     );
 
     expect(filas).not.toContainEqual(["Efectivo cobrado", "250.00"]);
     expect(filas).not.toContainEqual(["Gastos de caja", "50.00"]);
-    expect(filas).not.toContainEqual(["Efectivo en caja", "200.00"]);
+    expect(filas).not.toContainEqual(["Efectivo neto del periodo", "200.00"]);
     expect(filas).not.toContainEqual(["Gastos de caja del periodo"]);
   });
 });
