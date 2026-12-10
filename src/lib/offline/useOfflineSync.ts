@@ -17,7 +17,14 @@ export function useOfflineSync({ cajeroId, isOnline }: UseOfflineSyncOptions) {
     try {
       const result = await syncQueue(cajeroId);
       if (result.synced > 0) {
-        showSuccess(`${result.synced} pedido(s) sincronizado(s) con el servidor`);
+        const folios = result.folios
+          .map((folio) => folio.numeroPedido)
+          .join(", ");
+        showSuccess(
+          `${result.synced} pedido(s) sincronizado(s)${
+            folios ? `: ${folios}` : " con el servidor"
+          }`,
+        );
       }
       if (result.failed > 0) {
         showError(`${result.failed} pedido(s) fallaron al sincronizar`);

@@ -12,6 +12,7 @@ vi.mock("./db", () => ({
   getAllQueuedPedidos: vi.fn(),
   updatePedidoSyncStatus: vi.fn(),
   removeSyncedPedido: vi.fn(),
+  saveFolioSincronizado: vi.fn(),
 }));
 
 import {
@@ -20,6 +21,7 @@ import {
   getAllQueuedPedidos,
   updatePedidoSyncStatus,
   removeSyncedPedido,
+  saveFolioSincronizado,
 } from "./db";
 
 const mockDraft = {
@@ -47,7 +49,7 @@ describe("syncQueue", () => {
   it("retorna 0 si no hay pendientes", async () => {
     vi.mocked(getPendingPedidos).mockResolvedValue([]);
     const result = await syncQueue("cajero-1");
-    expect(result).toEqual({ synced: 0, failed: 0 });
+    expect(result).toEqual({ synced: 0, failed: 0, folios: [] });
   });
 
   it("sincroniza pedidos pendientes exitosamente", async () => {
@@ -64,7 +66,18 @@ describe("syncQueue", () => {
     expect(crearPedido).toHaveBeenNthCalledWith(2, expect.anything(), "vendedor-1");
     expect(updatePedidoSyncStatus).toHaveBeenCalledWith("off_1", "syncing");
     expect(removeSyncedPedido).toHaveBeenCalledWith("off_1");
-    expect(result).toEqual({ synced: 2, failed: 0 });
+    expect(saveFolioSincronizado).toHaveBeenCalledWith(
+      "off_1",
+      "PIC-PAL-00001",
+    );
+    expect(result).toEqual({
+      synced: 2,
+      failed: 0,
+      folios: [
+        { queueId: "off_1", numeroPedido: "PIC-PAL-00001" },
+        { queueId: "off_2", numeroPedido: "PIC-PAL-00001" },
+      ],
+    });
   });
 
   it("conserva el vendedor original sobre el usuario que sincroniza", async () => {
@@ -100,7 +113,11 @@ describe("syncQueue", () => {
 
     expect(updatePedidoSyncStatus).toHaveBeenCalledWith("off_1", "failed", "Network error");
     expect(removeSyncedPedido).toHaveBeenCalledWith("off_2");
-    expect(result).toEqual({ synced: 1, failed: 1 });
+    expect(result).toEqual({
+      synced: 1,
+      failed: 1,
+      folios: [{ queueId: "off_2", numeroPedido: "PIC-PAL-00002" }],
+    });
   });
 });
 

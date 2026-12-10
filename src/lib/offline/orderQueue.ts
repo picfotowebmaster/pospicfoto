@@ -4,11 +4,17 @@ import {
   getAllQueuedPedidos,
   updatePedidoSyncStatus,
   removeSyncedPedido,
+  saveFolioSincronizado,
 } from "./db";
 import { crearPedido } from "@/lib/services/pedidos";
 import type { PedidoDraft } from "@/lib/supabase/types";
 
 let syncing = false;
+
+export interface SincronizadoFolio {
+  queueId: string;
+  numeroPedido: string;
+}
 
 export async function queueOrder(
   draft: PedidoDraft,
@@ -20,22 +26,27 @@ export async function queueOrder(
   );
 }
 
-export async function syncQueue(cajeroId: string): Promise<{ synced: number; failed: number }> {
-  if (syncing) return { synced: 0, failed: 0 };
+export async function syncQueue(
+  cajeroId: string,
+): Promise<{ synced: number; failed: number; folios: SincronizadoFolio[] }> {
+  if (syncing) return { synced: 0, failed: 0, folios: [] };
   syncing = true;
 
   let synced = 0;
   let failed = 0;
+  const folios: SincronizadoFolio[] = [];
 
   try {
     const pending = await getPendingPedidos();
     for (const item of pending) {
       try {
         await updatePedidoSyncStatus(item.id, "syncing");
-        await crearPedido(
+        const numeroPedido = await crearPedido(
           item.draft as unknown as PedidoDraft,
           item.cajeroId ?? cajeroId,
         );
+        await saveFolioSincronizado(item.id, numeroPedido);
+        folios.push({ queueId: item.id, numeroPedido });
         await removeSyncedPedido(item.id);
         synced++;
       } catch (err) {
@@ -51,7 +62,7 @@ export async function syncQueue(cajeroId: string): Promise<{ synced: number; fai
     syncing = false;
   }
 
-  return { synced, failed };
+  return { synced, failed, folios };
 }
 
 export async function getQueueCount(): Promise<number> {

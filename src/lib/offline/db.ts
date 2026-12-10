@@ -1,7 +1,7 @@
 import { openDB, type IDBPDatabase } from "idb";
 
 const DB_NAME = "picphoto-offline";
-const DB_VERSION = 1;
+const DB_VERSION = 2;
 
 export interface CatalogoCache {
   key: string;
@@ -40,6 +40,9 @@ function getDB(): Promise<IDBPDatabase> {
         }
         if (!db.objectStoreNames.contains("pedidoDraft")) {
           db.createObjectStore("pedidoDraft", { keyPath: "id" });
+        }
+        if (!db.objectStoreNames.contains("pedidoFolios")) {
+          db.createObjectStore("pedidoFolios", { keyPath: "queueId" });
         }
       },
     });
@@ -128,4 +131,40 @@ export async function getPedidoDraft(): Promise<Record<string, unknown> | null> 
 export async function clearPedidoDraft(): Promise<void> {
   const db = await getDB();
   await db.delete("pedidoDraft", "current_draft");
+}
+
+export interface FolioSincronizado {
+  queueId: string;
+  numeroPedido: string;
+  sincronizadoEn: number;
+}
+
+export async function saveFolioSincronizado(
+  queueId: string,
+  numeroPedido: string,
+): Promise<void> {
+  const db = await getDB();
+  await db.put("pedidoFolios", {
+    queueId,
+    numeroPedido,
+    sincronizadoEn: Date.now(),
+  });
+}
+
+export async function getFolioSincronizado(
+  queueId: string,
+): Promise<FolioSincronizado | null> {
+  const db = await getDB();
+  const entry = await db.get("pedidoFolios", queueId);
+  return (entry as FolioSincronizado | undefined) ?? null;
+}
+
+export async function getAllFoliosSincronizados(
+  limite = 20,
+): Promise<FolioSincronizado[]> {
+  const db = await getDB();
+  const todos = (await db.getAll("pedidoFolios")) as FolioSincronizado[];
+  return todos
+    .sort((a, b) => b.sincronizadoEn - a.sincronizadoEn)
+    .slice(0, limite);
 }

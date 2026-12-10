@@ -29,6 +29,10 @@ import type { Catalogo } from "@/lib/services/catalogo";
 import { useOffline } from "@/lib/offline/useOffline";
 import { useOfflineSync } from "@/lib/offline/useOfflineSync";
 import { queueOrder, getQueueCount } from "@/lib/offline/orderQueue";
+import {
+  getAllFoliosSincronizados,
+  type FolioSincronizado,
+} from "@/lib/offline/db";
 import { loadCatalog, refreshCatalog } from "@/lib/offline/catalogSync";
 import {
   emparejarEntidad,
@@ -89,6 +93,10 @@ function MostradorContent() {
   } | null>(null);
   const [marcas, setMarcas] = useState<{ id: string; nombre: string; codigo: string }[]>([]);
   const [queueCount, setQueueCount] = useState(0);
+  const [mostrarSincronizados, setMostrarSincronizados] = useState(false);
+  const [foliosSincronizados, setFoliosSincronizados] = useState<
+    FolioSincronizado[]
+  >([]);
   const [confirmando, setConfirmando] = useState(false);
   const [refrescandoCatalogo, setRefrescandoCatalogo] = useState(false);
   const refrescandoRef = useRef<Promise<void> | null>(null);
@@ -236,6 +244,20 @@ function MostradorContent() {
     return () => clearInterval(interval);
   }, []);
 
+  async function toggleSincronizados() {
+    if (mostrarSincronizados) {
+      setMostrarSincronizados(false);
+      return;
+    }
+    try {
+      const folios = await getAllFoliosSincronizados(20);
+      setFoliosSincronizados(folios);
+      setMostrarSincronizados(true);
+    } catch {
+      showError("No se pudieron cargar los folios sincronizados.");
+    }
+  }
+
   function handleAgregarLinea() {
     setEditandoLinea(null);
     setMostrandoLinea(true);
@@ -379,7 +401,9 @@ function MostradorContent() {
 
         setTicketOffline({ pedido: offlinePedido, emisor: entidad });
         pedido.limpiar();
-        showSuccess("Pedido guardado localmente. Se sincronizará al reconectar.");
+        showSuccess(
+          `Pedido guardado localmente (folio provisional ${offlinePedido.numero_pedido}). Se sincronizará al reconectar.`,
+        );
         setQueueCount((c) => c + 1);
       } catch (err) {
         console.error("Error al guardar pedido offline:", err);
@@ -489,6 +513,14 @@ function MostradorContent() {
           >
             <i className="fas fa-chart-column mr-1.5" />
             Corte
+          </Button>
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={() => router.push("/caja")}
+          >
+            <i className="fas fa-cash-register mr-1.5" />
+            Caja
           </Button>
           <Button
             variant="primary"
@@ -692,6 +724,48 @@ function MostradorContent() {
                 <i className="fas fa-clock mr-1" />
                 {queueCount} pedido(s) pendiente(s) de sincronizar
               </p>
+            )}
+            <button
+              type="button"
+              onClick={() => void toggleSincronizados()}
+              className="block mx-auto text-xs text-blue-600 dark:text-blue-400 hover:underline"
+            >
+              {mostrarSincronizados
+                ? "Ocultar folios sincronizados"
+                : "Ver folios sincronizados"}
+            </button>
+            {mostrarSincronizados && (
+              <div className="mt-2 border border-gray-200 dark:border-gray-700 rounded-lg p-2 max-h-40 overflow-auto">
+                {foliosSincronizados.length === 0 ? (
+                  <p className="text-xs text-gray-400 dark:text-gray-500 text-center">
+                    Aún no hay pedidos sincronizados.
+                  </p>
+                ) : (
+                  <ul className="space-y-1">
+                    {foliosSincronizados.map((folio) => (
+                      <li
+                        key={folio.queueId}
+                        className="flex items-center justify-between gap-2 text-xs"
+                      >
+                        <span className="font-mono text-gray-700 dark:text-gray-300">
+                          {folio.numeroPedido}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            router.push(
+                              `/mostrador/ticket/${folio.numeroPedido}`,
+                            )
+                          }
+                          className="text-blue-600 dark:text-blue-400 hover:underline"
+                        >
+                          Reimprimir
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
             )}
           </div>
         </div>
