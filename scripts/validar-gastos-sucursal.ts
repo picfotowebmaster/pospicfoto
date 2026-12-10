@@ -3,12 +3,13 @@ import { createClient } from "@supabase/supabase-js";
 import {
   construirReporteContable,
   type PedidoReporteContable,
-} from "/Applications/XAMPP/xamppfiles/htdocs/pospicfoto/src/lib/utils/reportesContables";
+} from "../src/lib/utils/reportesContables";
 import {
   filasResumenContable,
   filasGastosCaja,
-} from "/Applications/XAMPP/xamppfiles/htdocs/pospicfoto/src/lib/utils/reportesContablesCsv";
-import type { GastoCaja } from "/Applications/XAMPP/xamppfiles/htdocs/pospicfoto/src/lib/supabase/types";
+} from "../src/lib/utils/reportesContablesCsv";
+import type { CeldaCSV } from "../src/lib/utils/csv";
+import type { GastoCaja } from "../src/lib/supabase/types";
 
 function cargarEnvLocal() {
   for (const linea of readFileSync(".env.local", "utf8").split("\n")) {
@@ -205,13 +206,13 @@ const filasCsv = filasResumenContable(
   false,
   nombresSucursales,
 );
-const idx = filasCsv.findIndex((f) => f[0] === "Resumen por sucursal");
+const idx = filasCsv.findIndex((f: CeldaCSV[]) => f[0] === "Resumen por sucursal");
 console.log("\nCSV resumen por sucursal:");
 console.table(filasCsv.slice(idx, idx + 2 + combinado.size));
 
 const filasGastos = filasGastosCaja(gastos, meta, nombresSucursales);
 console.log("CSV gastos (encabezado y totales):");
-console.log(filasGastos.find((f) => f[0] === "Fecha"));
+console.log(filasGastos.find((f: CeldaCSV[]) => f[0] === "Fecha"));
 console.log(filasGastos[filasGastos.length - 1]);
 }
 
