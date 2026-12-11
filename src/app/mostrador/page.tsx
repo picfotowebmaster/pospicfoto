@@ -782,11 +782,7 @@ function MostradorContent() {
         editData={editandoLinea ?? undefined}
         rutaDefault={pedido.rutaDefault}
         catalogo={catalogo ?? undefined}
-        onRefrescarCatalogo={
-          puedeActualizarCatalogo
-            ? () => void refrescarCatalogo()
-            : undefined
-        }
+        onRefrescarCatalogo={() => void refrescarCatalogo()}
       />
 
       <ConfirmModal

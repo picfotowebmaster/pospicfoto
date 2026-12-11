@@ -1,4 +1,4 @@
-import { saveCatalogo, getCatalogo, catalogoStaleMs } from "./db";
+import { saveCatalogo, getCatalogo, hasCatalogo, catalogoStaleMs } from "./db";
 import { fetchAtributosConValores } from "@/lib/services/atributos";
 import { fetchCatalogo, type Catalogo } from "@/lib/services/catalogo";
 import { sincronizarClientesCache } from "@/lib/services/clientes";
@@ -15,14 +15,36 @@ const CATALOG_KEYS = {
   MARCAS: "marcas",
   SUCURSALES: "sucursales",
   ENTIDADES: "entidadesEmisoras",
-  CATALOGO: "catalogoProductos:v3",
-  VERSION: "catalogoVersion:v1",
+  CATALOGO: "catalogoProductos:v4",
+  VERSION: "catalogoVersion:v2",
 } as const;
 
 const STALE_THRESHOLD_MS = 15 * 60 * 1000;
+const REINTENTO_PRECIOS_VACIOS_MS = 60 * 1000;
 
 let syncEnCurso: Promise<void> | null = null;
 let refreshEnCurso: Promise<RefreshCatalogResult> | null = null;
+let ultimoIntentoPreciosVacios = 0;
+
+// Un catálogo con productos que tienen atributos de precio pero con la suma
+// total de precios en cero es señal de una sincronización incompleta (por
+// ejemplo, un fallo transitorio al leer producto_precios). En ese caso no
+// debemos sellar la versión: la caché quedaría "envenenada" y nunca se
+// volvería a descargar aunque el servidor sí tenga precios.
+function catalogoPreciosSospechosos(
+  catalogo: Catalogo | null | undefined,
+): boolean {
+  if (!catalogo || catalogo.productos.length === 0) return false;
+  const tieneAtributosPrecio = catalogo.productos.some((p) =>
+    (p.atributos ?? []).some((a) => a.afecta_precio),
+  );
+  if (!tieneAtributosPrecio) return false;
+  const totalPrecios = catalogo.productos.reduce(
+    (total, p) => total + (p.precios?.length ?? 0),
+    0,
+  );
+  return totalPrecios === 0;
+}
 
 async function fetchCatalogVersion(): Promise<number | null> {
   try {
@@ -51,13 +73,20 @@ async function necesitaSincronizarCatalogo(): Promise<{
   const version = await fetchCatalogVersion();
 
   if (version === null) {
-    // Sin RPC de versión: mantener el comportamiento anterior por TTL.
-    return { necesita: await isCatalogStale(), version: null };
+    // Sin RPC de versión: comportamiento por TTL, pero también exigimos que
+    // exista el catálogo (por ejemplo, tras cambiar la clave de caché).
+    const existeCatalogo = await hasCatalogo(CATALOG_KEYS.CATALOGO);
+    return {
+      necesita: !existeCatalogo || (await isCatalogStale()),
+      version: null,
+    };
   }
 
   const cacheada = await getCatalogo<number>(CATALOG_KEYS.VERSION);
+  const existeCatalogo = await hasCatalogo(CATALOG_KEYS.CATALOGO);
   return {
-    necesita: cacheada === null || Number(cacheada) !== version,
+    necesita:
+      !existeCatalogo || cacheada === null || Number(cacheada) !== version,
     version,
   };
 }
@@ -85,7 +114,8 @@ export async function syncCatalogFromServer(
     try {
       const catalogo = await fetchCatalogo();
       await saveCatalogo(CATALOG_KEYS.CATALOGO, catalogo);
-      catalogoOk = true;
+      // No sellamos la versión si el catálogo llegó sin precios.
+      catalogoOk = !catalogoPreciosSospechosos(catalogo);
     } catch {
       // silencioso
     }
@@ -161,7 +191,22 @@ export async function loadCatalog(isOnline: boolean) {
       await syncCatalogFromServer(version);
     }
   }
-  return getCatalogFromCache();
+
+  const cache = await getCatalogFromCache();
+
+  // Auto-recuperación: si la caché tiene productos con atributos de precio
+  // pero ningún precio, se descarta la versión local y se fuerza una nueva
+  // descarga (con un pequeño throttle para no repetir en bucle).
+  if (isOnline && catalogoPreciosSospechosos(cache.catalogo as Catalogo | null)) {
+    const ahora = Date.now();
+    if (ahora - ultimoIntentoPreciosVacios > REINTENTO_PRECIOS_VACIOS_MS) {
+      ultimoIntentoPreciosVacios = ahora;
+      await syncCatalogFromServer(await fetchCatalogVersion());
+      return getCatalogFromCache();
+    }
+  }
+
+  return cache;
 }
 
 export async function refreshCatalog(
@@ -183,14 +228,17 @@ export async function refreshCatalog(
           getCatalogo(CATALOG_KEYS.ATRIBUTOS),
           getCatalogo(CATALOG_KEYS.CATALOGO),
         ]);
-        return {
-          atributos: (atributos ?? []) as RefreshCatalogResult["atributos"],
-          catalogo: (catalogo ?? {
-            categorias: [],
-            productos: [],
-            descuentos: [],
-          }) as Catalogo,
-        };
+        const catalogoCache = (catalogo ?? {
+          categorias: [],
+          productos: [],
+          descuentos: [],
+        }) as Catalogo;
+        if (!catalogoPreciosSospechosos(catalogoCache)) {
+          return {
+            atributos: (atributos ?? []) as RefreshCatalogResult["atributos"],
+            catalogo: catalogoCache,
+          };
+        }
       }
     } else {
       versionAntes = await fetchCatalogVersion();
@@ -203,7 +251,9 @@ export async function refreshCatalog(
     await saveCatalogo(CATALOG_KEYS.ATRIBUTOS, atributos);
     await saveCatalogo(CATALOG_KEYS.CATALOGO, catalogo);
     await sincronizarClientesCache().catch(() => {});
-    await guardarVersionCatalogo(versionAntes);
+    if (!catalogoPreciosSospechosos(catalogo)) {
+      await guardarVersionCatalogo(versionAntes);
+    }
     return { atributos, catalogo };
   })();
 

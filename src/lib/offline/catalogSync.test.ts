@@ -25,20 +25,53 @@ vi.mock("@/lib/services/catalogo", () => ({
 vi.mock("./db", () => ({
   saveCatalogo: vi.fn(),
   getCatalogo: vi.fn(),
+  hasCatalogo: vi.fn(),
   catalogoStaleMs: vi.fn(),
 }));
 
-import { saveCatalogo, getCatalogo, catalogoStaleMs } from "./db";
+import {
+  saveCatalogo,
+  getCatalogo,
+  hasCatalogo,
+  catalogoStaleMs,
+} from "./db";
 
 function mockCache(version: number | null) {
+  vi.mocked(hasCatalogo).mockResolvedValue(true);
   vi.mocked(getCatalogo).mockImplementation(((key: string) => {
-    if (key === "catalogoVersion:v1") return Promise.resolve(version);
+    if (key === "catalogoVersion:v2") return Promise.resolve(version);
     if (key === "atributos") return Promise.resolve([{ id: "a1" }]);
     if (key === "marcas") return Promise.resolve([{ id: "m1" }]);
     if (key === "sucursales") return Promise.resolve([{ id: "s1" }]);
     return Promise.resolve(null);
   }) as never);
 }
+
+const catalogoSinPrecios = {
+  categorias: [],
+  productos: [
+    {
+      id: "p1",
+      categoria_id: "c1",
+      nombre: "Impresión Fotográfica Digital",
+      activo: true,
+      orden: 0,
+      ruta: "R1",
+      categoria_nombre: "Impresiones",
+      atributos: [
+        {
+          id: "a1",
+          nombre: "Impresión Tamaño",
+          activo: true,
+          afecta_precio: true,
+          valores: [],
+        },
+      ],
+      precios: [],
+    },
+  ],
+  descuentos: [],
+};
 
 function mockFromOk() {
   vi.mocked(supabase.from).mockReturnValue({
@@ -61,7 +94,7 @@ describe("syncCatalogFromServer", () => {
     expect(saveCatalogo).toHaveBeenCalledWith("atributos", expect.any(Array));
     expect(saveCatalogo).toHaveBeenCalledWith("marcas", expect.any(Array));
     expect(saveCatalogo).toHaveBeenCalledWith("sucursales", expect.any(Array));
-    expect(saveCatalogo).toHaveBeenCalledWith("catalogoVersion:v1", 1);
+    expect(saveCatalogo).toHaveBeenCalledWith("catalogoVersion:v2", 1);
   });
 
   it("no lanza error si marcas falla", async () => {
@@ -87,7 +120,7 @@ describe("syncCatalogFromServer", () => {
 
     await syncCatalogFromServer();
 
-    expect(saveCatalogo).not.toHaveBeenCalledWith("catalogoVersion:v1", expect.anything());
+    expect(saveCatalogo).not.toHaveBeenCalledWith("catalogoVersion:v2", expect.anything());
   });
 
   it("no guarda la versión si falla la RPC de versión", async () => {
@@ -96,7 +129,23 @@ describe("syncCatalogFromServer", () => {
 
     await syncCatalogFromServer();
 
-    expect(saveCatalogo).not.toHaveBeenCalledWith("catalogoVersion:v1", expect.anything());
+    expect(saveCatalogo).not.toHaveBeenCalledWith("catalogoVersion:v2", expect.anything());
+  });
+
+  it("no sella la versión si el catálogo llega sin precios", async () => {
+    mockFromOk();
+    vi.mocked(fetchCatalogo).mockResolvedValueOnce(catalogoSinPrecios as never);
+
+    await syncCatalogFromServer();
+
+    expect(saveCatalogo).toHaveBeenCalledWith(
+      "catalogoProductos:v4",
+      expect.anything(),
+    );
+    expect(saveCatalogo).not.toHaveBeenCalledWith(
+      "catalogoVersion:v2",
+      expect.anything(),
+    );
   });
 });
 
@@ -145,7 +194,7 @@ describe("loadCatalog", () => {
     const result = await loadCatalog(true);
 
     expect(saveCatalogo).toHaveBeenCalledWith("marcas", []);
-    expect(saveCatalogo).toHaveBeenCalledWith("catalogoVersion:v1", 2);
+    expect(saveCatalogo).toHaveBeenCalledWith("catalogoVersion:v2", 2);
     expect(result.marcas).toBeDefined();
   });
 
@@ -186,6 +235,23 @@ describe("loadCatalog", () => {
     expect(saveCatalogo).not.toHaveBeenCalled();
     expect(result.marcas).toBeDefined();
   });
+
+  it("fuerza resync si el cache no tiene precios aunque la versión coincida", async () => {
+    vi.mocked(hasCatalogo).mockResolvedValue(true);
+    vi.mocked(getCatalogo).mockImplementation(((key: string) => {
+      if (key === "catalogoVersion:v2") return Promise.resolve(1);
+      if (key === "catalogoProductos:v4") return Promise.resolve(catalogoSinPrecios);
+      if (key === "atributos") return Promise.resolve([{ id: "a1" }]);
+      if (key === "marcas") return Promise.resolve([{ id: "m1" }]);
+      if (key === "sucursales") return Promise.resolve([{ id: "s1" }]);
+      return Promise.resolve(null);
+    }) as never);
+
+    await loadCatalog(true);
+
+    expect(fetchCatalogo).toHaveBeenCalled();
+    expect(saveCatalogo).toHaveBeenCalledWith("catalogoVersion:v2", 1);
+  });
 });
 
 describe("refreshCatalog", () => {
@@ -208,10 +274,10 @@ describe("refreshCatalog", () => {
     });
     expect(saveCatalogo).toHaveBeenCalledWith("atributos", resultado.atributos);
     expect(saveCatalogo).toHaveBeenCalledWith(
-      "catalogoProductos:v3",
+      "catalogoProductos:v4",
       resultado.catalogo,
     );
-    expect(saveCatalogo).toHaveBeenCalledWith("catalogoVersion:v1", 5);
+    expect(saveCatalogo).toHaveBeenCalledWith("catalogoVersion:v2", 5);
   });
 
   it("con force:false y versión igual no descarga nada", async () => {

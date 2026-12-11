@@ -139,6 +139,29 @@ describe("detección de migración pendiente", () => {
     ).toBe(true);
     expect(esTablaPreciosFaltante(new Error("otro error"))).toBe(false);
   });
+
+  it("no confunde permisos ni timeouts con tabla faltante", () => {
+    expect(
+      esTablaPreciosFaltante({
+        code: "42501",
+        message: "permission denied for table producto_precios",
+      }),
+    ).toBe(false);
+    expect(
+      esTablaPreciosFaltante({
+        message: "canceling statement due to statement timeout",
+      }),
+    ).toBe(false);
+  });
+
+  it("reconoce la relación inexistente de Postgres", () => {
+    expect(
+      esTablaPreciosFaltante({
+        code: "42P01",
+        message: 'relation "public.producto_precios" does not exist',
+      }),
+    ).toBe(true);
+  });
 });
 
 describe("utilidades de combinaciones", () => {

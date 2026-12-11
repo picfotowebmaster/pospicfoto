@@ -14,10 +14,20 @@ export interface PrecioResuelto {
 export function esTablaPreciosFaltante(error: unknown): boolean {
   if (!error || typeof error !== "object") return false;
   const { code, message } = error as { code?: string; message?: string };
+
+  // PostgREST: la tabla no está en el esquema; Postgres: relación inexistente.
+  if (code === "PGRST205" || code === "42P01") return true;
+
+  // Solo tratamos como "tabla faltante" los errores que NO existen en el
+  // esquema. Permisos, timeouts o fallos de red deben propagarse: si se
+  // silencian, el catálogo se guarda sin precios y queda envenenado.
+  const texto = (message ?? "").toLowerCase();
+  if (!texto.includes("producto_precios")) return false;
   return (
-    code === "PGRST205" ||
-    Boolean(message?.includes("producto_precios")) ||
-    Boolean(message?.includes("producto_precios_historial"))
+    texto.includes("does not exist") ||
+    texto.includes("no existe") ||
+    texto.includes("schema cache") ||
+    texto.includes("could not find the table")
   );
 }
 
