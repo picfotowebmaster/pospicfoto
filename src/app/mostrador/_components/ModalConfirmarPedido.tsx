@@ -8,6 +8,7 @@ import type {
   PagoDraft,
 } from "@/lib/supabase/types";
 import { facturacionHabilitada } from "@/lib/config/features";
+import { formatearMxn } from "@/lib/utils/dinero";
 
 interface ModalConfirmarPedidoProps {
   open: boolean;
@@ -61,7 +62,7 @@ export function ModalConfirmarPedido({
       : anticipo >= total
         ? "Confirmar y cobrar total"
         : anticipoEsManual
-          ? `Confirmar y cobrar $${anticipo.toFixed(2)}`
+          ? `Confirmar y cobrar ${formatearMxn(anticipo)}`
           : `Confirmar y cobrar ${porcentaje}%`;
   const fecha = fechaEntrega
     ? new Date(`${fechaEntrega}T${horaEntrega || "00:00"}`).toLocaleDateString("es-MX", {
@@ -145,7 +146,7 @@ export function ModalConfirmarPedido({
                       </p>
                     </div>
                     <span className="text-sm font-semibold text-gray-800 dark:text-gray-200 shrink-0">
-                      ${(l.cantidad * l.precio_unitario).toFixed(2)}
+                      {formatearMxn(l.cantidad * l.precio_unitario)}
                     </span>
                   </div>
                 );
@@ -156,7 +157,7 @@ export function ModalConfirmarPedido({
           <div className="bg-gray-50 dark:bg-gray-800 rounded-lg p-3 space-y-1.5 text-sm">
             <div className="flex justify-between text-gray-500 dark:text-gray-400">
               <span>Subtotal</span>
-              <span>${subtotal.toFixed(2)}</span>
+              <span>{formatearMxn(subtotal)}</span>
             </div>
             <div className="flex justify-between text-gray-500 dark:text-gray-400">
               <span>
@@ -167,7 +168,7 @@ export function ModalConfirmarPedido({
                     : `(${metodoPago})`
                   : "(sin cobro inicial)"}
               </span>
-              <span>${anticipo.toFixed(2)}</span>
+              <span>{formatearMxn(anticipo)}</span>
             </div>
             {pagosAnticipo.length > 1 &&
               pagosAnticipo.map((pago, index) => (
@@ -179,16 +180,16 @@ export function ModalConfirmarPedido({
                     <i className="fas fa-angle-right mr-1" />
                     {pago.metodo}
                   </span>
-                  <span>${pago.monto.toFixed(2)}</span>
+                  <span>{formatearMxn(pago.monto)}</span>
                 </div>
               ))}
             <div className="flex justify-between font-bold text-gray-900 dark:text-gray-100 border-t border-gray-200 dark:border-gray-700 pt-1.5">
               <span>Total</span>
-              <span>${total.toFixed(2)}</span>
+              <span>{formatearMxn(total)}</span>
             </div>
             <div className="flex justify-between font-semibold text-amber-700 dark:text-amber-300">
               <span>Saldo pendiente al entregar</span>
-              <span>${saldo.toFixed(2)}</span>
+              <span>{formatearMxn(saldo)}</span>
             </div>
           </div>
         </div>

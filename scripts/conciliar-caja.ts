@@ -1,6 +1,7 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import { createClient } from "@supabase/supabase-js";
 import { fechaNegocio } from "../src/lib/utils/fechas";
+import { fetchAllPages } from "../src/lib/utils/paginado";
 
 const OFFSET = "-06:00";
 
@@ -137,17 +138,32 @@ async function main() {
     metodo: string | null;
   }[] = [];
 
-  const { data: pagos, error: errorPagos } = await supabase
-    .from("pagos_pedido")
-    .select(
-      "monto, cobrado_en, pedidos(numero_pedido, sucursal_id, estado)",
-    )
-    .eq("metodo_pago", "Efectivo")
-    .gte("cobrado_en", `${desde}T00:00:00${OFFSET}`)
-    .lte("cobrado_en", `${hasta}T23:59:59.999${OFFSET}`);
+  type PagoCajaFila = {
+    monto: number;
+    cobrado_en: string;
+    pedidos:
+      | { numero_pedido: string; sucursal_id: string; estado: string }
+      | { numero_pedido: string; sucursal_id: string; estado: string }[]
+      | null;
+  };
 
-  if (errorPagos) {
-    console.error("Error al leer pagos:", errorPagos.message);
+  let pagos: PagoCajaFila[];
+  try {
+    pagos = (await fetchAllPages((from, to) =>
+      supabase
+        .from("pagos_pedido")
+        .select("monto, cobrado_en, pedidos(numero_pedido, sucursal_id, estado)")
+        .eq("metodo_pago", "Efectivo")
+        .gte("cobrado_en", `${desde}T00:00:00${OFFSET}`)
+        .lte("cobrado_en", `${hasta}T23:59:59.999${OFFSET}`)
+        .order("id", { ascending: true })
+        .range(from, to),
+    )) as PagoCajaFila[];
+  } catch (error) {
+    console.error(
+      "Error al leer pagos:",
+      error instanceof Error ? error.message : error,
+    );
     process.exit(1);
   }
 
@@ -175,14 +191,27 @@ async function main() {
     }
   }
 
-  const { data: movimientos, error: errorMovimientos } = await supabase
-    .from("gastos_caja")
-    .select("sucursal_id, tipo, monto, anulado")
-    .gte("fecha", desde)
-    .lte("fecha", hasta);
-
-  if (errorMovimientos) {
-    console.error("Error al leer gastos_caja:", errorMovimientos.message);
+  let movimientos: {
+    sucursal_id: string;
+    tipo: string;
+    monto: number;
+    anulado: boolean;
+  }[];
+  try {
+    movimientos = (await fetchAllPages((from, to) =>
+      supabase
+        .from("gastos_caja")
+        .select("sucursal_id, tipo, monto, anulado")
+        .gte("fecha", desde)
+        .lte("fecha", hasta)
+        .order("id", { ascending: true })
+        .range(from, to),
+    ));
+  } catch (error) {
+    console.error(
+      "Error al leer gastos_caja:",
+      error instanceof Error ? error.message : error,
+    );
     process.exit(1);
   }
 
@@ -196,17 +225,31 @@ async function main() {
     if (movimiento.tipo === "ingreso") resumen.ingresos = round2(resumen.ingresos + monto);
   }
 
-  const { data: reembolsos, error: errorReembolsos } = await supabase
-    .from("pedidos")
-    .select(
-      "numero_pedido, sucursal_id, reembolso_monto, reembolso_metodo, reembolso_realizado_en",
-    )
-    .eq("reembolso_estado", "realizado")
-    .gte("reembolso_realizado_en", `${desde}T00:00:00${OFFSET}`)
-    .lte("reembolso_realizado_en", `${hasta}T23:59:59.999${OFFSET}`);
-
-  if (errorReembolsos) {
-    console.error("Error al leer reembolsos:", errorReembolsos.message);
+  let reembolsos: {
+    numero_pedido: string | null;
+    sucursal_id: string;
+    reembolso_monto: number;
+    reembolso_metodo: string | null;
+    reembolso_realizado_en: string;
+  }[];
+  try {
+    reembolsos = await fetchAllPages((from, to) =>
+      supabase
+        .from("pedidos")
+        .select(
+          "numero_pedido, sucursal_id, reembolso_monto, reembolso_metodo, reembolso_realizado_en",
+        )
+        .eq("reembolso_estado", "realizado")
+        .gte("reembolso_realizado_en", `${desde}T00:00:00${OFFSET}`)
+        .lte("reembolso_realizado_en", `${hasta}T23:59:59.999${OFFSET}`)
+        .order("id", { ascending: true })
+        .range(from, to),
+    );
+  } catch (error) {
+    console.error(
+      "Error al leer reembolsos:",
+      error instanceof Error ? error.message : error,
+    );
     process.exit(1);
   }
 
@@ -240,8 +283,11 @@ async function main() {
 
   for (const fila of filas) {
     const vigente = round2(fila.cobradoTotal - fila.cobradoCancelados);
-    const gastosViejo = round2(fila.gastos + fila.retiros + fila.ingresos);
-    const netoViejo = round2(vigente - gastosViejo);
+    // "Viejo" usa el mismo signo de ingresos; así el delta mide solo el
+    // cambio metodológico (canceladas + reembolsos), no un error de signo.
+    const netoViejo = round2(
+      vigente + fila.ingresos - fila.gastos - fila.retiros,
+    );
     const netoNuevo = round2(
       fila.cobradoTotal +
         fila.ingresos -
@@ -297,8 +343,9 @@ async function main() {
       "sucursal,efectivo_vigente,efectivo_cancelados,efectivo_total,ingresos,gastos,retiros,reembolsos_efectivo,reembolsos_sin_metodo,neto_nuevo,neto_viejo,delta",
       ...filas.map((fila) => {
         const vigente = round2(fila.cobradoTotal - fila.cobradoCancelados);
-        const gastosViejo = round2(fila.gastos + fila.retiros + fila.ingresos);
-        const netoViejo = round2(vigente - gastosViejo);
+        const netoViejo = round2(
+          vigente + fila.ingresos - fila.gastos - fila.retiros,
+        );
         const netoNuevo = round2(
           fila.cobradoTotal +
             fila.ingresos -

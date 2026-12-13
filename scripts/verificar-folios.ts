@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { createClient } from "@supabase/supabase-js";
+import { fetchAllPages } from "../src/lib/utils/paginado";
 
 function cargarEnvLocal() {
   try {
@@ -47,12 +48,24 @@ async function main() {
     auth: { persistSession: false, autoRefreshToken: false },
   });
 
-  const { data: pedidos, error: errorPedidos } = await supabase
-    .from("pedidos")
-    .select("numero_pedido, factura_numero, fecha_recepcion");
-
-  if (errorPedidos) {
-    console.error("Error al leer pedidos:", errorPedidos.message);
+  let pedidos: {
+    numero_pedido: string | null;
+    factura_numero: string | null;
+    fecha_recepcion: string | null;
+  }[];
+  try {
+    pedidos = await fetchAllPages((from, to) =>
+      supabase
+        .from("pedidos")
+        .select("numero_pedido, factura_numero, fecha_recepcion")
+        .order("id", { ascending: true })
+        .range(from, to),
+    );
+  } catch (error) {
+    console.error(
+      "Error al leer pedidos:",
+      error instanceof Error ? error.message : error,
+    );
     process.exit(1);
   }
 
@@ -98,6 +111,8 @@ async function main() {
     "Prefijo       Pedidos   Primer   Último   Rango   Faltantes   % saltos   Contador   Siguiente   Última venta",
   );
 
+  const avisos: string[] = [];
+
   for (const [prefijo, datos] of [...porPrefijo.entries()].sort()) {
     const numeros = [...datos.numeros].sort((a, b) => a - b);
     const min = numeros[0];
@@ -117,6 +132,20 @@ async function main() {
     const fechas = [...datos.fechas].sort();
     const ultimaVenta = fechas[fechas.length - 1] ?? "—";
 
+    const duplicados = numeros.length - set.size;
+    if (duplicados > 0) {
+      avisos.push(`${prefijo}: ${duplicados} folio(s) duplicado(s)`);
+    }
+    if (contador < max) {
+      avisos.push(
+        `${prefijo}: contador ${contador} por debajo del máximo usado ${max}`,
+      );
+    } else if (contador > max + 1) {
+      avisos.push(
+        `${prefijo}: contador ${contador} por delante del máximo usado ${max}`,
+      );
+    }
+
     console.log(
       [
         prefijo.padEnd(12),
@@ -133,8 +162,14 @@ async function main() {
     );
   }
 
-  console.log("\nFolios de venta agrupada (VTA):");
-  if (vtaPorPrefijo.size === 0) {
+  if (avisos.length > 0) {
+    console.log("\nAvisos de folios:");
+    for (const aviso of avisos) console.log(`  AVISO: ${aviso}`);
+  } else {
+    console.log("\nAvisos de folios: sin duplicados ni contadores desfasados.");
+  }
+
+  console.log("\nFolios de venta agrupada (VTA):");  if (vtaPorPrefijo.size === 0) {
     console.log("  Sin folios VTA registrados.");
   } else {
     for (const [prefijo, set] of [...vtaPorPrefijo.entries()].sort()) {

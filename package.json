@@ -19,7 +19,10 @@
     "verificar:folios": "tsx scripts/verificar-folios.ts",
     "verificar:pagos": "tsx scripts/verificar-pagos.ts",
     "validar:gastos-sucursal": "tsx scripts/validar-gastos-sucursal.ts",
-    "conciliar:caja": "tsx scripts/conciliar-caja.ts"
+    "conciliar:caja": "tsx scripts/conciliar-caja.ts",
+    "conciliar:efectivo": "tsx scripts/conciliar-efectivo.ts",
+    "verificar:reporte-rpc": "tsx scripts/verificar-reporte-rpc.ts",
+    "reporte:egress": "tsx scripts/reporte-egress.ts"
   },
   "dependencies": {
     "@fortawesome/fontawesome-free": "^7.3.0",

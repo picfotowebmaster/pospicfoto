@@ -143,7 +143,9 @@ describe("CajaClient", () => {
     });
 
     expect(obtenerCorteCaja).toHaveBeenCalledWith("s2", expect.any(String));
-    expect(screen.getByText("Neto (cobrado − gastos)")).toBeInTheDocument();
+    expect(screen.getByText("Neto del día")).toBeInTheDocument();
+    // Neto del día = 1000 + 0 − 200 − 2000 − 50 = -1250
+    expect(screen.getAllByText(/1,250\.00/).length).toBeGreaterThan(0);
     expect(screen.getAllByText("$800.00").length).toBeGreaterThan(0);
     expect(screen.getByText("$450.00")).toBeInTheDocument();
   });

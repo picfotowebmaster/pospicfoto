@@ -9,7 +9,10 @@ import { PendientesTabla } from "./_components/PendientesTabla";
 import { TiempoProduccion } from "./_components/TiempoProduccion";
 import { KpisProduccion } from "./_components/KpisProduccion";
 import { fetchKpisProduccion, type KpisProduccion as Kpis } from "@/lib/services/kpis";
-import { construirResumenReporte, type PedidoReporte } from "@/lib/utils/reportes";
+import { construirResumenReporte, type PedidoReporte, type ResumenReporte } from "@/lib/utils/reportes";
+import { obtenerResumenReporteAdmin } from "@/lib/services/reportesAdmin";
+import { fechaNegocio, hoyNegocio } from "@/lib/utils/fechas";
+import { fetchAllPages } from "@/lib/utils/paginado";
 import type { Pedido } from "@/lib/supabase/types";
 
 const VentasChart = dynamic(
@@ -30,14 +33,67 @@ const PERIODOS = [
   { key: "90d", label: "3 meses", days: 90 },
 ] as const;
 
-function getStartDate(days: number): string {
-  if (days === 0) {
-    const now = new Date();
-    return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-01`;
+const CAMPOS_REPORTE =
+  "fecha_recepcion, total, anticipo, metodo_pago, saldo_cobrado, saldo_metodo_pago, saldo_cobrado_en, estado, reembolso_estado, reembolso_monto, reembolso_realizado_en, pagos_pedido(tipo, metodo_pago, monto, cobrado_en)";
+
+const OFFSET_ZONA = "-06:00";
+
+/**
+ * Rango inclusivo en zona de negocio. `dias` es la cantidad de días que debe
+ * abarcar el periodo (incluyendo hoy); 0 = "Este mes" (del día 1 a hoy).
+ * Devuelve también `diasKpi` >= 1 para que los KPIs no consulten 0 días.
+ */
+function calcularRango(dias: number): {
+  desde: string;
+  hasta: string;
+  diasKpi: number;
+} {
+  const hoy = hoyNegocio();
+  const hasta = fechaNegocio(hoy);
+
+  if (dias === 0) {
+    const primero = new Date(hoy.getFullYear(), hoy.getMonth(), 1, 12);
+    const desde = fechaNegocio(primero);
+    const diasKpi = Math.max(
+      1,
+      Math.round((hoy.getTime() - primero.getTime()) / 86_400_000) + 1,
+    );
+    return { desde, hasta, diasKpi };
   }
-  const d = new Date();
-  d.setDate(d.getDate() - days);
-  return d.toISOString().split("T")[0];
+
+  const inicio = new Date(hoy);
+  inicio.setDate(hoy.getDate() - (dias - 1));
+  return { desde: fechaNegocio(inicio), hasta, diasKpi: dias };
+}
+
+/**
+ * Prefiere el RPC pre-agregado (migración 116) para no traer todos los pedidos
+ * al navegador. Si aún no está aplicado, cae a la agregación local paginada.
+ */
+async function cargarResumenReporte(
+  desde: string,
+  hasta: string,
+): Promise<ResumenReporte> {
+  try {
+    return await obtenerResumenReporteAdmin(desde, hasta);
+  } catch (error) {
+    console.warn(
+      "RPC resumen_reporte_admin no disponible; usando agregación local.",
+      error,
+    );
+    const pedidos = await fetchAllPages<PedidoReporte>((from, to) =>
+      supabase
+        .from("pedidos")
+        .select(CAMPOS_REPORTE)
+        .or(
+          `and(fecha_recepcion.gte.${desde},fecha_recepcion.lte.${hasta}),and(saldo_cobrado_en.gte.${desde}T00:00:00${OFFSET_ZONA},saldo_cobrado_en.lte.${hasta}T23:59:59.999${OFFSET_ZONA}),and(reembolso_realizado_en.gte.${desde}T00:00:00${OFFSET_ZONA},reembolso_realizado_en.lte.${hasta}T23:59:59.999${OFFSET_ZONA})`,
+        )
+        .order("fecha_recepcion", { ascending: true })
+        .order("id", { ascending: true })
+        .range(from, to),
+    );
+    return construirResumenReporte(pedidos, desde, hasta);
+  }
 }
 
 interface VentaDia {
@@ -77,35 +133,24 @@ export default function ReportesPage() {
   const dias = periodoActual.days;
 
   useEffect(() => {
-    const start = getStartDate(dias);
+    const { desde, hasta, diasKpi } = calcularRango(dias);
 
     async function cargar() {
       setCargando(true);
       try {
-        const [pagosRes, pendientesRes, tiemposRes, kpisData] = await Promise.all([
-          supabase
-            .from("pedidos")
-            .select(
-              "fecha_recepcion, total, anticipo, metodo_pago, saldo_cobrado, saldo_metodo_pago, saldo_cobrado_en, estado, pagos_pedido(tipo, metodo_pago, monto, cobrado_en)",
-            )
-            .or(
-              `fecha_recepcion.gte.${start},saldo_cobrado_en.gte.${start}T00:00:00`,
-            )
-            .order("fecha_recepcion"),
-          supabase
-            .from("pedidos")
-            .select("*")
-            .not("estado", "in", '("entregado","cancelado")')
-            .order("fecha_entrega", { ascending: true })
-            .order("hora_entrega", { ascending: true }),
-          supabase.rpc("tiempo_produccion_promedio", { dias }),
-          fetchKpisProduccion(dias).catch(() => null),
-        ]);
+        const [resumenPagos, pendientesRes, tiemposRes, kpisData] =
+          await Promise.all([
+            cargarResumenReporte(desde, hasta),
+            supabase
+              .from("pedidos")
+              .select("*")
+              .not("estado", "in", '("entregado","cancelado")')
+              .order("fecha_entrega", { ascending: true })
+              .order("hora_entrega", { ascending: true }),
+            supabase.rpc("tiempo_produccion_promedio", { dias: diasKpi }),
+            fetchKpisProduccion(diasKpi).catch(() => null),
+          ]);
 
-        const resumenPagos = construirResumenReporte(
-          (pagosRes.data ?? []) as PedidoReporte[],
-          start,
-        );
         setVentas(resumenPagos.ventasPorDia as VentaDia[]);
         setCobrado(resumenPagos.cobradoPorDia as VentaDia[]);
         setMetodosPago(resumenPagos.cobradoPorMetodo as MetodoPagoData[]);

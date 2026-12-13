@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { createClient } from "@supabase/supabase-js";
+import { fetchAllPages } from "../src/lib/utils/paginado";
 
 function cargarEnvLocal() {
   try {
@@ -107,17 +108,25 @@ async function main() {
 
   console.log(`Verificación de pagos · ${desde} → ${hasta}`);
 
-  const { data, error } = await supabase
-    .from("pedidos")
-    .select(
-      "numero_pedido, anticipo, total, metodo_pago, saldo_metodo_pago, saldo_cobrado, saldo_cobrado_en, updated_at, pagos_pedido(tipo, metodo_pago, monto, cobrado_en)",
-    )
-    .gte("fecha_recepcion", desde)
-    .lte("fecha_recepcion", hasta)
-    .order("fecha_recepcion", { ascending: false });
-
-  if (error) {
-    console.error("Error al leer pedidos:", error.message);
+  let data: unknown[];
+  try {
+    data = await fetchAllPages((from, to) =>
+      supabase
+        .from("pedidos")
+        .select(
+          "numero_pedido, anticipo, total, metodo_pago, saldo_metodo_pago, saldo_cobrado, saldo_cobrado_en, updated_at, pagos_pedido(tipo, metodo_pago, monto, cobrado_en)",
+        )
+        .gte("fecha_recepcion", desde)
+        .lte("fecha_recepcion", hasta)
+        .order("fecha_recepcion", { ascending: false })
+        .order("id", { ascending: true })
+        .range(from, to),
+    );
+  } catch (error) {
+    console.error(
+      "Error al leer pedidos:",
+      error instanceof Error ? error.message : error,
+    );
     process.exit(1);
   }
 

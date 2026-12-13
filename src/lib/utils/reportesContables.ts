@@ -16,6 +16,7 @@ export interface PagoReporte {
 export interface PedidoReporteContable {
   id: string;
   numero_pedido?: string | null;
+  factura_numero?: string | null;
   cliente_nombre: string;
   cliente_rfc?: string | null;
   cajero_id?: string | null;
@@ -24,6 +25,9 @@ export interface PedidoReporteContable {
   fecha_recepcion: string;
   estado?: string | null;
   subtotal?: number | null;
+  iva_tasa?: number | null;
+  iva_monto?: number | null;
+  subtotal_neto?: number | null;
   anticipo?: number | null;
   total?: number | null;
   metodo_pago?: string | null;
@@ -198,7 +202,7 @@ export interface ReporteContable {
   cobradoPorMetodo: { metodo_pago: string; count: number; total: number }[];
 }
 
-const TASA_IVA = 0.16;
+const TASA_IVA_POR_DEFECTO = 0.16;
 const SIN_SUCURSAL = "Sin sucursal";
 const SIN_MARCA = "Sin marca";
 
@@ -216,17 +220,56 @@ function dentroDeRango(fecha: string | null | undefined, rango: RangoReporte): b
   return dia !== "" && dia >= rango.desde && dia <= rango.hasta;
 }
 
-function desglosarIva(total: number): { subtotal: number; iva: number } {
-  const subtotal = redondear2(total / (1 + TASA_IVA));
+function desglosarIva(pedido: PedidoReporteContable): {
+  subtotal: number;
+  iva: number;
+} {
+  const total = redondear2(Number(pedido.total ?? 0));
+
+  // Preferimos el IVA almacenado (columna generada por la migración 113).
+  if (pedido.iva_monto !== null && pedido.iva_monto !== undefined) {
+    const ivaGuardado = Number(pedido.iva_monto);
+    if (Number.isFinite(ivaGuardado)) {
+      const iva = redondear2(Math.max(0, ivaGuardado));
+      return { subtotal: redondear2(total - iva), iva };
+    }
+  }
+
+  // Fallback: derivar con la tasa del pedido (o 16% si no viene).
+  const tasaCruda =
+    pedido.iva_tasa === null || pedido.iva_tasa === undefined
+      ? TASA_IVA_POR_DEFECTO
+      : Number(pedido.iva_tasa);
+  const tasa = Number.isFinite(tasaCruda) ? tasaCruda : TASA_IVA_POR_DEFECTO;
+  const subtotal = redondear2(total / (1 + tasa));
   return { subtotal, iva: redondear2(total - subtotal) };
 }
 
-function coincideMetodo(
+/** Clave de venta única: agrupa los sub-pedidos de una venta multi-ruta. */
+function claveVenta(pedido: PedidoReporteContable): string {
+  return (
+    pedido.factura_numero || pedido.numero_pedido || pedido.id
+  );
+}
+
+function fraccionMetodo(
   pedido: PedidoReporteContable,
   metodoPago: string,
-): boolean {
-  if (!metodoPago) return true;
-  return pagosDelPedido(pedido).some((pago) => pago.metodo === metodoPago);
+): number {
+  if (!metodoPago) return 1;
+  const pagos = pagosDelPedido(pedido);
+  const totalPagado = redondear2(
+    pagos.reduce((suma, pago) => suma + pago.monto, 0),
+  );
+  if (totalPagado > 0.01) {
+    const delMetodo = redondear2(
+      pagos
+        .filter((pago) => pago.metodo === metodoPago)
+        .reduce((suma, pago) => suma + pago.monto, 0),
+    );
+    return Math.max(0, Math.min(1, delMetodo / totalPagado));
+  }
+  return pedido.metodo_pago === metodoPago ? 1 : 0;
 }
 
 function saldoPendientePedido(pedido: PedidoReporteContable): number {
@@ -243,6 +286,14 @@ function nombreDe(
 ): string {
   if (!id) return fallback;
   return nombres.get(id) ?? fallback;
+}
+
+function nombreCobrador(
+  id: string | null,
+  nombres: Map<string, string>,
+): string {
+  if (!id) return "Sin asignar";
+  return nombres.get(id) ?? `Usuario desconocido (${id.slice(0, 8)})`;
 }
 
 export function construirReporteContable(
@@ -262,6 +313,9 @@ export function construirReporteContable(
   const cobradores = new Map<string, ResumenCobrador>();
   const sucursales = new Map<string, ResumenSucursal>();
   const movimientos: MovimientoContable[] = [];
+  // F2-10: una venta multi-ruta se reparte en varios sub-pedidos que comparten
+  // `factura_numero`; contamos el pedido/venta una sola vez.
+  const clavesVenta = new Set<string>();
 
   let totalVendido = 0;
   let totalCobrado = 0;
@@ -292,7 +346,7 @@ export function construirReporteContable(
     const clave = id ?? "sin_cobrador";
     const actual = cobradores.get(clave) ?? {
       cobradorId: id,
-      cobradorNombre: nombreDe(id, nombres, "Sin registro"),
+      cobradorNombre: nombreCobrador(id, nombres),
       movimientos: 0,
       cobrado: 0,
     };
@@ -360,11 +414,7 @@ export function construirReporteContable(
         (tipo === "Anticipo"
           ? vendedorId
           : (pedido.saldo_cobrado_por ?? null)));
-    const cobradoPorNombre = esReembolso
-      ? nombreDe(cobradoPorId, nombres, "Sin registro")
-      : tipo === "Anticipo"
-        ? vendedorNombre
-        : nombreDe(cobradoPorId, nombres, "Sin registro");
+    const cobradoPorNombre = nombreCobrador(cobradoPorId, nombres);
 
     const resumenVendedor = entradaVendedor(vendedorId);
     resumenVendedor.cobrado = redondear2(
@@ -419,34 +469,49 @@ export function construirReporteContable(
   }
 
   for (const pedido of pedidos) {
-    // Los pedidos cancelados se excluyen por completo de ventas y cobros,
-    // igual que en el resumen de reportes.ts. Así una venta cancelada no
-    // aparece como "cobrada" mientras su reembolso siga pendiente.
-    if (pedido.estado === "cancelado") continue;
+    // Decisión D-2 (tipo caja): un pedido cancelado no cuenta como venta, pero
+    // el efectivo que se cobró sí entra en "Cobrado"; el reembolso se resta
+    // por separado para que el neto coincida con caja.
+    const esCancelado = pedido.estado === "cancelado";
 
     const total = redondear2(Number(pedido.total ?? 0));
-    const desglose = desglosarIva(total);
-    const vendidoEnRango = dentroDeRango(pedido.fecha_recepcion, rango);
-    const coincide = coincideMetodo(pedido, metodoPago);
+    const desglose = desglosarIva(pedido);
+    const fraccion = fraccionMetodo(pedido, metodoPago);
+    const vendidoEnRango =
+      !esCancelado && dentroDeRango(pedido.fecha_recepcion, rango);
     const coincideV = coincideVendedor(pedido);
 
-    if (vendidoEnRango && coincide && coincideV) {
-      totalVendido = redondear2(totalVendido + total);
-      totalPedidos += 1;
+    if (vendidoEnRango && fraccion > 0 && coincideV) {
+      const vendidoAtribuido = metodoPago
+        ? redondear2(total * fraccion)
+        : total;
+      const clave = claveVenta(pedido);
+      const primeraDeVenta = !clavesVenta.has(clave);
+      if (primeraDeVenta) clavesVenta.add(clave);
+
+      totalVendido = redondear2(totalVendido + vendidoAtribuido);
       const resumenVendedor = entradaVendedor(pedido.cajero_id ?? null);
-      resumenVendedor.pedidos += 1;
       resumenVendedor.vendido = redondear2(
-        resumenVendedor.vendido + total,
+        resumenVendedor.vendido + vendidoAtribuido,
       );
       const resumenSucursal = entradaSucursal(pedido.sucursal_id ?? null);
-      resumenSucursal.pedidos += 1;
-      resumenSucursal.vendido = redondear2(resumenSucursal.vendido + total);
+      resumenSucursal.vendido = redondear2(
+        resumenSucursal.vendido + vendidoAtribuido,
+      );
       const diaVenta = fechaDia(pedido.fecha_recepcion);
       const diaActual = dia(diaVenta);
-      diaActual.pedidos += 1;
-      diaActual.vendido = redondear2(diaActual.vendido + total);
+      diaActual.vendido = redondear2(
+        diaActual.vendido + vendidoAtribuido,
+      );
 
-      const pendiente = saldoPendientePedido(pedido);
+      if (primeraDeVenta) {
+        totalPedidos += 1;
+        resumenVendedor.pedidos += 1;
+        resumenSucursal.pedidos += 1;
+        diaActual.pedidos += 1;
+      }
+
+      const pendiente = redondear2(saldoPendientePedido(pedido) * fraccion);
       if (pendiente > 0.01) {
         totalSaldoPendiente = redondear2(totalSaldoPendiente + pendiente);
         diaActual.saldoPendiente = redondear2(

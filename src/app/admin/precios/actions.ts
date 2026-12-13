@@ -194,6 +194,7 @@ export async function guardarPreciosProducto(
   productoId: string,
   atributosPrecio: string[],
   filas: FilaPrecioInput[],
+  esperado?: FilaPrecioInput[],
 ) {
   const usuarioId = await requireAdmin();
 
@@ -215,10 +216,10 @@ export async function guardarPreciosProducto(
 
   if (
     normalizadas.some(
-      (fila) => !Number.isFinite(fila.precio) || fila.precio < 0,
+      (fila) => !Number.isFinite(fila.precio) || fila.precio <= 0,
     )
   ) {
-    throw new Error("Todos los precios deben ser números mayores o iguales a 0");
+    throw new Error("Cada precio debe ser mayor a 0");
   }
 
   const firmas = new Set<string>();
@@ -230,15 +231,42 @@ export async function guardarPreciosProducto(
     firmas.add(firma);
   }
 
-  const { data, error } = await createAdminClient().rpc(
+  const client = createAdminClient();
+  const args = {
+    p_producto_id: productoId,
+    p_atributos_precio: atributos,
+    p_precios: normalizadas,
+    p_usuario_id: usuarioId,
+  };
+
+  let { data, error } = await client.rpc(
     "guardar_precios_producto",
-    {
-      p_producto_id: productoId,
-      p_atributos_precio: atributos,
-      p_precios: normalizadas,
-      p_usuario_id: usuarioId,
-    },
+    esperado
+      ? {
+          ...args,
+          p_esperado: esperado.map((fila) => ({
+            valores_ids: normalizarValoresIds(fila.valores_ids),
+            precio: Number(fila.precio),
+          })),
+        }
+      : args,
   );
+
+  // Compatibilidad: si aún no se aplicó la migración 112 (RPC sin p_esperado),
+  // reintenta sin el token de concurrencia en lugar de bloquear la captura.
+  if (error && esperado) {
+    const sinParametro =
+      error.code === "PGRST202" ||
+      /p_esperado|Could not find the function|find the function/i.test(
+        error.message,
+      );
+    if (sinParametro) {
+      console.warn(
+        "RPC sin p_esperado; aplica 112_integridad_pedidos.sql para concurrencia de precios.",
+      );
+      ({ data, error } = await client.rpc("guardar_precios_producto", args));
+    }
+  }
 
   if (error) {
     if (esTablaPreciosFaltante(error)) {

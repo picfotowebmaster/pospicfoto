@@ -1,4 +1,5 @@
 import { createAdminClient } from "@/lib/supabase/admin";
+import { redondearCentavos } from "@/lib/utils/dinero";
 import { fetchAllPages } from "@/lib/utils/paginado";
 import {
   generarImportacionProducto,
@@ -100,7 +101,9 @@ export async function listarProductosWeb(
       id: p.id,
       nombre: p.name,
       tipo: p.type,
-      precio: Number.isFinite(precio) ? precio / 10 ** decimales : null,
+      precio: Number.isFinite(precio)
+        ? redondearCentavos(precio / 10 ** decimales)
+        : null,
     };
   });
 }
@@ -140,7 +143,7 @@ export async function listarVariacionesWeb(
 
       variaciones.push({
         id: variacion.id,
-        precio: precio / 10 ** decimales,
+        precio: redondearCentavos(precio / 10 ** decimales),
         atributos,
       });
     }

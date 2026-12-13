@@ -4,6 +4,7 @@ import React from "react";
 import { Button } from "@/components/ui/Button";
 import type { LineaPedidoDraft } from "@/lib/supabase/types";
 import { RUTAS_PRODUCCION } from "@/lib/utils/constantes";
+import { formatearMxn } from "@/lib/utils/dinero";
 
 interface TablaLineasProps {
   lineas: LineaPedidoDraft[];
@@ -58,9 +59,9 @@ export function TablaLineas({ lineas, onEditar, onEliminar }: TablaLineasProps) 
                   ))}
                 </td>
                 <td className="py-2 pr-2 text-center">{linea.cantidad}</td>
-                <td className="py-2 pr-2 text-right">${linea.precio_unitario.toFixed(2)}</td>
+                <td className="py-2 pr-2 text-right">{formatearMxn(linea.precio_unitario)}</td>
                 <td className="py-2 text-right font-semibold">
-                  ${(linea.cantidad * linea.precio_unitario).toFixed(2)}
+                  {formatearMxn(linea.cantidad * linea.precio_unitario)}
                 </td>
                 <td className="py-2 text-right">
                   <div className="flex gap-1 justify-end">

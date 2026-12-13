@@ -8,7 +8,7 @@ import {
 import { fechaNegocio } from "../src/lib/utils/fechas";
 
 const CAMPOS =
-  "id, numero_pedido, cliente_nombre, cliente_rfc, cajero_id, sucursal_id, marca_id, fecha_recepcion, estado, subtotal, anticipo, total, metodo_pago, saldo_cobrado, saldo_metodo_pago, saldo_cobrado_en, saldo_cobrado_por, reembolso_estado, reembolso_monto, reembolso_realizado_en, reembolso_realizado_por, factura_folio, factura_uuid, factura_estado, factura_fecha, pagos_pedido(tipo, metodo_pago, monto, cobrado_por, cobrado_en)";
+  "id, numero_pedido, factura_numero, cliente_nombre, cliente_rfc, cajero_id, sucursal_id, marca_id, fecha_recepcion, estado, subtotal, iva_tasa, iva_monto, subtotal_neto, anticipo, total, metodo_pago, saldo_cobrado, saldo_metodo_pago, saldo_cobrado_en, saldo_cobrado_por, reembolso_estado, reembolso_monto, reembolso_realizado_en, reembolso_realizado_por, factura_folio, factura_uuid, factura_estado, factura_fecha, pagos_pedido(tipo, metodo_pago, monto, cobrado_por, cobrado_en)";
 
 const CAMPOS_COBERTURA =
   "id, numero_pedido, estado, anticipo, total, saldo_cobrado, pagos_pedido(tipo, monto)";
@@ -278,7 +278,7 @@ async function main() {
   let legacy = 0;
   let reembolsos = 0;
   for (const pedido of pedidos) {
-    if (pedido.estado === "cancelado") continue;
+    // D-2: el efectivo de cancelados también cuenta; su reembolso se resta.
     const pagos = pedido.pagos_pedido ?? [];
     const anticipos = pagos.filter(
       (p) => p.tipo === "anticipo" && Number(p.monto) > 0.01,
@@ -316,11 +316,22 @@ async function main() {
   const diferencia = round2(esperado - reporte.totalCobrado);
   const conciliacionOk = diferencia === 0;
 
+  const totalMetodos = round2(
+    reporte.cobradoPorMetodo.reduce((suma, metodo) => suma + metodo.total, 0),
+  );
+  const brutoReporte = round2(reporte.totalCobrado + reporte.totalReembolsado);
+  const metodosOk = Math.abs(totalMetodos - brutoReporte) < 0.01;
+
   console.log(
     `[3] Conciliación cobrado: ${conciliacionOk ? "OK" : "FALLA"}` +
       ` · registrado ${money(registrado)} + legacy ${money(legacy)} − reembolsos ${money(reembolsos)}` +
       ` = ${money(esperado)} vs reporte ${money(reporte.totalCobrado)}` +
       (conciliacionOk ? "" : ` (dif ${money(diferencia)})`),
+  );
+
+  console.log(
+    `[3b] Métodos vs cobrado+reembolsos: ${metodosOk ? "OK" : "FALLA"}` +
+      ` · métodos ${money(totalMetodos)} vs ${money(brutoReporte)}`,
   );
 
   console.log("\n================ RESUMEN DEL REPORTE ================");
@@ -332,6 +343,7 @@ async function main() {
     string,
     { pedidos: number; vendido: number; cobrado: number }
   >();
+  const clavesPorTienda = new Set<string>();
   const entradaTienda = (nombre: string) => {
     const actual = tiendas.get(nombre) ?? { pedidos: 0, vendido: 0, cobrado: 0 };
     tiendas.set(nombre, actual);
@@ -345,7 +357,12 @@ async function main() {
       nombresSucursales.get(pedido.sucursal_id ?? "") ??
       prefijoTienda(pedido.numero_pedido);
     const tienda = entradaTienda(nombre);
-    tienda.pedidos += 1;
+    const claveVenta =
+      pedido.factura_numero || pedido.numero_pedido || pedido.id;
+    if (!clavesPorTienda.has(claveVenta)) {
+      clavesPorTienda.add(claveVenta);
+      tienda.pedidos += 1;
+    }
     tienda.vendido = round2(tienda.vendido + Number(pedido.total ?? 0));
   }
   for (const movimiento of reporte.movimientos) {

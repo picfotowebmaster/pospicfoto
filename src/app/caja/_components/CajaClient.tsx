@@ -422,7 +422,7 @@ export function CajaClient({
                         const nombre =
                           sucursales.find((s) => s.id === fila.sucursal_id)
                             ?.nombre ?? "Sin sucursal";
-                        const neto = fila.efectivo_cobrado - fila.gastos;
+                        const neto = fila.neto;
                         return (
                           <tr
                             key={fila.sucursal_id}
@@ -476,8 +476,7 @@ export function CajaClient({
                       <td className="px-3 py-2 text-right text-gray-900 dark:text-gray-100 whitespace-nowrap">
                         {formatoMoneda.format(
                           resumenSucursales.reduce(
-                            (suma, fila) =>
-                              suma + fila.efectivo_cobrado - fila.gastos,
+                            (suma, fila) => suma + fila.neto,
                             0,
                           ),
                         )}
@@ -536,8 +535,15 @@ export function CajaClient({
                 <ResumenCard titulo="Ingresos" valor={corte.ingresos} />
                 <ResumenCard titulo="Gastos" valor={corte.gastos} negativo />
                 <ResumenCard
-                  titulo="Neto (cobrado − gastos)"
-                  valor={corte.efectivo_cobrado - corte.gastos}
+                  titulo="Neto del día"
+                  valor={
+                    corte.efectivo_cobrado +
+                    corte.ingresos -
+                    corte.gastos -
+                    corte.retiros -
+                    corte.reembolsos_efectivo
+                  }
+                  detalle="Cobrado + ingresos − gastos − retiros − reembolsos"
                 />
                 <ResumenCard titulo="Retiros" valor={corte.retiros} negativo />
                 <ResumenCard

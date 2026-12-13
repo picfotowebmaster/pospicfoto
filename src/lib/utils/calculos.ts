@@ -1,7 +1,14 @@
+import { redondearCentavos } from "./dinero";
+
 export function sumarLineas(
   lineas: { cantidad: number; precio_unitario: number }[],
 ): number {
-  return lineas.reduce((acc, l) => acc + l.cantidad * l.precio_unitario, 0);
+  return redondearCentavos(
+    lineas.reduce(
+      (acc, l) => acc + redondearCentavos(l.cantidad * l.precio_unitario),
+      0,
+    ),
+  );
 }
 
 export function calcularAnticipo(subtotal: number, porcentaje: number): number {

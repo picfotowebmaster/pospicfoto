@@ -242,6 +242,9 @@ export interface Pedido {
   subtotal: number;
   anticipo: number;
   total: number;
+  iva_tasa?: number | null;
+  iva_monto?: number | null;
+  subtotal_neto?: number | null;
   metodo_pago: MetodoPago;
   numero_pedido?: string | null;
   cliente_email?: string | null;

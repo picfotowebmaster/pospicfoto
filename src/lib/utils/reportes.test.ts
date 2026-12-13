@@ -142,15 +142,51 @@ describe("construirResumenReporte", () => {
     ]);
   });
 
-  it("ignora pedidos cancelados", () => {
+  it("no cuenta la venta de cancelados, pero sí su efectivo cobrado", () => {
     const resumen = construirResumenReporte(
       [{ ...base, estado: "cancelado", anticipo: 70 }],
       "2026-11-01",
     );
 
     expect(resumen.totalVendido).toBe(0);
-    expect(resumen.totalCobrado).toBe(0);
+    expect(resumen.totalCobrado).toBe(70);
     expect(resumen.saldoPendiente).toBe(0);
+  });
+
+  it("resta el reembolso realizado del efectivo cobrado", () => {
+    const resumen = construirResumenReporte(
+      [
+        {
+          ...base,
+          estado: "cancelado",
+          anticipo: 100,
+          reembolso_estado: "realizado",
+          reembolso_monto: 100,
+          reembolso_realizado_en: "2026-11-20T18:00:00.000Z",
+        },
+      ],
+      "2026-11-01",
+      "2026-11-30",
+    );
+
+    expect(resumen.totalCobrado).toBe(0);
+    expect(resumen.cobradoPorDia).toEqual([
+      { fecha_recepcion: "2026-11-10", count: 1, total: 100 },
+      { fecha_recepcion: "2026-11-20", count: 0, total: -100 },
+    ]);
+  });
+
+  it("respeta la cota superior del periodo", () => {
+    const resumen = construirResumenReporte(
+      [
+        { ...base, fecha_recepcion: "2026-11-30" },
+        { ...base, fecha_recepcion: "2026-12-05" },
+      ],
+      "2026-11-01",
+      "2026-11-30",
+    );
+
+    expect(resumen.totalVendido).toBe(100);
   });
 
   it("atribuye el anticipo a su fecha de cobro aunque difiera de la recepción", () => {

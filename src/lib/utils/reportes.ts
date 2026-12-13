@@ -16,6 +16,9 @@ export interface PedidoReporte {
   saldo_metodo_pago?: string | null;
   saldo_cobrado_en?: string | null;
   estado?: string | null;
+  reembolso_estado?: string | null;
+  reembolso_monto?: number | null;
+  reembolso_realizado_en?: string | null;
   pagos_pedido?: PagoReporteResumen[] | null;
 }
 
@@ -111,6 +114,7 @@ function pagosCobrados(
 export function construirResumenReporte(
   pedidos: PedidoReporte[],
   desde: string,
+  hasta?: string,
 ): ResumenReporte {
   const ventas = new Map<string, MovimientoDia>();
   const cobros = new Map<string, MovimientoDia>();
@@ -119,6 +123,9 @@ export function construirResumenReporte(
   let totalVendido = 0;
   let totalCobrado = 0;
   let saldoPendiente = 0;
+
+  const enRango = (fecha: string) =>
+    Boolean(fecha) && fecha >= desde && (!hasta || fecha <= hasta);
 
   function sumarDia(
     mapa: Map<string, MovimientoDia>,
@@ -136,6 +143,21 @@ export function construirResumenReporte(
     mapa.set(fecha, actual);
   }
 
+  function restarDia(
+    mapa: Map<string, MovimientoDia>,
+    fecha: string,
+    monto: number,
+  ) {
+    if (!fecha) return;
+    const actual = mapa.get(fecha) ?? {
+      fecha_recepcion: fecha,
+      count: 0,
+      total: 0,
+    };
+    actual.total = redondear2(actual.total - monto);
+    mapa.set(fecha, actual);
+  }
+
   function sumarMetodo(metodo: string, monto: number) {
     const clave = metodo || "Efectivo";
     const actual = metodos.get(clave) ?? {
@@ -149,14 +171,13 @@ export function construirResumenReporte(
   }
 
   for (const pedido of pedidos) {
-    if (pedido.estado === "cancelado") continue;
-
+    const esCancelado = pedido.estado === "cancelado";
     const total = Number(pedido.total ?? 0);
     const anticipo = Number(pedido.anticipo ?? 0);
     const saldo = Math.max(0, redondear2(total - anticipo));
     const fechaRecepcion = pedido.fecha_recepcion;
 
-    if (fechaRecepcion >= desde) {
+    if (!esCancelado && enRango(fechaRecepcion)) {
       totalVendido = redondear2(totalVendido + total);
       const venta = ventas.get(fechaRecepcion) ?? {
         fecha_recepcion: fechaRecepcion,
@@ -172,11 +193,20 @@ export function construirResumenReporte(
       }
     }
 
+    // D-2: el efectivo cobrado de cancelados sí cuenta; el reembolso se resta.
     for (const pago of pagosCobrados(pedido)) {
-      if (pago.fecha >= desde) {
-        totalCobrado = redondear2(totalCobrado + pago.monto);
-        sumarDia(cobros, pago.fecha, pago.monto);
-        sumarMetodo(pago.metodo, pago.monto);
+      if (!enRango(pago.fecha)) continue;
+      totalCobrado = redondear2(totalCobrado + pago.monto);
+      sumarDia(cobros, pago.fecha, pago.monto);
+      sumarMetodo(pago.metodo, pago.monto);
+    }
+
+    const reembolso = redondear2(Number(pedido.reembolso_monto ?? 0));
+    if (reembolso > 0.01 && pedido.reembolso_estado === "realizado") {
+      const fechaReembolso = fechaDePago(pedido.reembolso_realizado_en);
+      if (fechaReembolso && enRango(fechaReembolso)) {
+        totalCobrado = redondear2(totalCobrado - reembolso);
+        restarDia(cobros, fechaReembolso, reembolso);
       }
     }
   }

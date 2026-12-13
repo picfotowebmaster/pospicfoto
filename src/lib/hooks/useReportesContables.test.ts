@@ -36,7 +36,11 @@ vi.mock("@/lib/services/vendedores", () => ({
         v.email ? `${v.nombre} (${v.email})` : v.nombre,
       ]),
     ),
+  indexarNombresVendedores: (
+    vendedores: { id: string; nombre: string }[],
+  ) => new Map(vendedores.map((v) => [v.id, v.nombre])),
   vendedoresParaFiltro: (vendedores: unknown[]) => vendedores,
+  obtenerNombresUsuarios: vi.fn().mockResolvedValue(new Map()),
 }));
 
 vi.mock("@/lib/services/sucursales", () => ({
@@ -62,7 +66,10 @@ vi.mock("@/lib/services/marcas", () => ({
 
 import { obtenerPedidosReporte } from "@/lib/services/reportesContables";
 import { listarGastosCaja } from "@/lib/services/gastos";
-import { listarVendedores } from "@/lib/services/vendedores";
+import {
+  listarVendedores,
+  obtenerNombresUsuarios,
+} from "@/lib/services/vendedores";
 import { listarSucursales } from "@/lib/services/sucursales";
 import { listarMarcas } from "@/lib/services/marcas";
 import { fechaNegocio } from "@/lib/utils/fechas";
@@ -150,6 +157,47 @@ describe("useReportesContables por sucursal", () => {
     await waitFor(() => {
       expect(result.current.gastosPorSucursal.get("suc-1")).toBe(10);
     });
+  });
+
+  it("resuelve cobradores fuera del catálogo filtrado", async () => {
+    vi.mocked(obtenerPedidosReporte).mockResolvedValue([
+      {
+        ...pedido,
+        saldo_cobrado: true,
+        saldo_cobrado_en: fechaNegocio(),
+        saldo_cobrado_por: "v-externo",
+      },
+    ]);
+    vi.mocked(obtenerNombresUsuarios).mockResolvedValue(
+      new Map([["v-externo", "Camila Torres"]]),
+    );
+
+    const { result } = renderHook(() =>
+      useReportesContables({
+        sucursalFijo: "suc-1",
+        marcaFijo: "mar-1",
+        restringido: true,
+      }),
+    );
+
+    await waitFor(() => {
+      expect(result.current.cargando).toBe(false);
+    });
+
+    await waitFor(() => {
+      expect(result.current.reporte.porCobrador).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            cobradorId: "v-externo",
+            cobradorNombre: "Camila Torres",
+          }),
+        ]),
+      );
+    });
+
+    expect(obtenerNombresUsuarios).toHaveBeenCalledWith(
+      expect.arrayContaining(["v-externo"]),
+    );
   });
 
   it("no filtra por sucursal cuando el rol ve todo", async () => {

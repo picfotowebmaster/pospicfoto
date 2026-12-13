@@ -1,4 +1,8 @@
 import { createBrowserClient } from "@supabase/ssr";
+import {
+  configurarRegistroEgress,
+  fetchConEgress,
+} from "@/lib/utils/egress";
 
 function getSupabaseClient() {
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
@@ -9,7 +13,17 @@ function getSupabaseClient() {
     }
     return null as unknown as ReturnType<typeof createBrowserClient>;
   }
-  return createBrowserClient(url, key);
+
+  const cliente = createBrowserClient(url, key, {
+    global: { fetch: fetchConEgress },
+  });
+
+  configurarRegistroEgress(async (entradas) => {
+    const { error } = await cliente.from("egress_metricas").insert(entradas);
+    if (error) throw error;
+  });
+
+  return cliente;
 }
 
 let _client: ReturnType<typeof createBrowserClient> | null = null;

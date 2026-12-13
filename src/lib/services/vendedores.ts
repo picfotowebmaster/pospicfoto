@@ -104,6 +104,46 @@ export function indexarVendedores(
   );
 }
 
+export function indexarNombresVendedores(
+  vendedores: Vendedor[],
+): Map<string, string> {
+  return new Map(
+    vendedores.map((vendedor) => [vendedor.id, vendedor.nombre]),
+  );
+}
+
+export async function obtenerNombresUsuarios(
+  ids: string[],
+): Promise<Map<string, string>> {
+  const unicos = [...new Set(ids.filter(Boolean))];
+  if (unicos.length === 0) return new Map();
+
+  const { data, error } = await supabase.rpc("nombres_usuarios", {
+    p_ids: unicos,
+  });
+
+  if (!error) {
+    return new Map(
+      (
+        (data ?? []) as { id: string; nombre: string | null }[]
+      ).map((fila) => [fila.id, (fila.nombre ?? "").trim() || "Sin nombre"]),
+    );
+  }
+
+  const { data: perfiles, error: errorPerfiles } = await supabase
+    .from("profiles")
+    .select("id, nombre")
+    .in("id", unicos);
+
+  if (errorPerfiles) throw errorPerfiles;
+
+  return new Map(
+    ((perfiles ?? []) as { id: string; nombre: string | null }[]).map(
+      (fila) => [fila.id, (fila.nombre ?? "").trim() || "Sin nombre"],
+    ),
+  );
+}
+
 export function nombreVendedor(
   id: string | null | undefined,
   nombres: Map<string, string>,

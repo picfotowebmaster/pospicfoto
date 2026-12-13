@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { createClient } from "@supabase/supabase-js";
 import { fechaNegocio } from "../src/lib/utils/fechas";
+import { fetchAllPages } from "../src/lib/utils/paginado";
 
 const OFFSET = "-06:00";
 
@@ -109,15 +110,30 @@ async function main() {
 
   for (const dia of diasEntre(desde, hasta)) {
     for (const sucursal of seleccionadas) {
-      const { data: pagos, error: errorPagos } = await supabase
-        .from("pagos_pedido")
-        .select("monto, pedidos(sucursal_id)")
-        .eq("metodo_pago", "Efectivo")
-        .gte("cobrado_en", `${dia}T00:00:00${OFFSET}`)
-        .lte("cobrado_en", `${dia}T23:59:59.999${OFFSET}`);
-
-      if (errorPagos) {
-        console.error("Error al leer pagos:", errorPagos.message);
+      type PagoCaja = {
+        monto: number;
+        pedidos:
+          | { sucursal_id?: string }
+          | { sucursal_id?: string }[]
+          | null;
+      };
+      let pagos: PagoCaja[];
+      try {
+        pagos = await fetchAllPages((from, to) =>
+          supabase
+            .from("pagos_pedido")
+            .select("monto, pedidos(sucursal_id)")
+            .eq("metodo_pago", "Efectivo")
+            .gte("cobrado_en", `${dia}T00:00:00${OFFSET}`)
+            .lte("cobrado_en", `${dia}T23:59:59.999${OFFSET}`)
+            .order("id", { ascending: true })
+            .range(from, to),
+        );
+      } catch (error) {
+        console.error(
+          "Error al leer pagos:",
+          error instanceof Error ? error.message : error,
+        );
         process.exit(1);
       }
 

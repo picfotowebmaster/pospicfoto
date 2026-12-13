@@ -26,6 +26,11 @@ import {
 } from "@/lib/utils/importarPrecios";
 import { descargarCsv, slugArchivo } from "@/lib/utils/descargarCsv";
 import {
+  formatearMxn,
+  parsearPrecioMxn,
+  redondearCentavos,
+} from "@/lib/utils/dinero";
+import {
   listarCatalogoAdmin,
   type CatalogoAdmin,
   type ProductoAdmin,
@@ -55,6 +60,7 @@ interface FilaPrecio {
   valores_ids: string[];
   etiqueta: string;
   precio: string;
+  eliminar?: boolean;
 }
 
 function construirAtributosProducto(
@@ -120,12 +126,7 @@ function etiquetaValores(
 }
 
 function formatoMoneda(valor: number | null): string {
-  if (valor === null) return "—";
-  return valor.toLocaleString("es-MX", {
-    style: "currency",
-    currency: "MXN",
-    minimumFractionDigits: 2,
-  });
+  return formatearMxn(valor);
 }
 
 function formatoFecha(valor: string): string {
@@ -339,8 +340,21 @@ function PreciosContent() {
   }
 
   function actualizarPrecio(key: string, valor: string) {
+    const normalizado = valor.replace(",", ".");
     setFilas((prev) =>
-      prev.map((fila) => (fila.key === key ? { ...fila, precio: valor } : fila)),
+      prev.map((fila) =>
+        fila.key === key
+          ? { ...fila, precio: normalizado, eliminar: false }
+          : fila,
+      ),
+    );
+  }
+
+  function marcarEliminar(key: string, eliminar: boolean) {
+    setFilas((prev) =>
+      prev.map((fila) =>
+        fila.key === key ? { ...fila, eliminar } : fila,
+      ),
     );
   }
 
@@ -350,14 +364,29 @@ function PreciosContent() {
       showError("Ingresa un porcentaje válido");
       return;
     }
+    if (valor <= -100) {
+      showError("El porcentaje no puede dejar los precios en 0 o negativos");
+      return;
+    }
+    if (valor === 0 || porcentaje.trim() === "") {
+      showError("Ingresa un porcentaje distinto de 0");
+      return;
+    }
     const claves = new Set(filasFiltradas.map((fila) => fila.key));
     setFilas((prev) =>
       prev.map((fila) => {
-        if (!claves.has(fila.key) || fila.precio.trim() === "") return fila;
-        const nuevo = Number(fila.precio) * (1 + valor / 100);
-        return { ...fila, precio: (Math.round(nuevo * 100) / 100).toFixed(2) };
+        if (!claves.has(fila.key) || fila.eliminar) return fila;
+        if (fila.precio.trim() === "") return fila;
+        const base = parsearPrecioMxn(fila.precio);
+        if (base === null) return fila;
+        const nuevo = redondearCentavos(base * (1 + valor / 100));
+        return {
+          ...fila,
+          precio: nuevo > 0 ? nuevo.toFixed(2) : fila.precio,
+        };
       }),
     );
+    setPorcentaje("");
   }
 
   function completarFaltantes() {
@@ -583,16 +612,55 @@ function PreciosContent() {
 
   async function guardar() {
     if (!productoSel || guardando) return;
+
+    const firmasConPrecio = new Set(
+      precios.map((p) => firmaValores(p.valores_ids)),
+    );
+    const activas = filas.filter((fila) => !fila.eliminar);
+    const problemas: string[] = [];
+
+    for (const fila of activas) {
+      const texto = fila.precio.trim();
+      if (texto === "") {
+        if (firmasConPrecio.has(firmaValores(fila.valores_ids))) {
+          problemas.push(`"${fila.etiqueta}" quedó en blanco`);
+        }
+        continue;
+      }
+      const precio = parsearPrecioMxn(texto);
+      if (precio === null || precio <= 0) {
+        problemas.push(`"${fila.etiqueta}" debe ser mayor a 0`);
+      }
+    }
+
+    if (problemas.length > 0) {
+      const detalle = problemas.slice(0, 3).join(", ");
+      const extra =
+        problemas.length > 3 ? ` y ${problemas.length - 3} más` : "";
+      showError(
+        `Corrige ${problemas.length} variante(s): ${detalle}${extra}. Para quitar un precio usa "Eliminar".`,
+      );
+      return;
+    }
+
     setGuardando(true);
     try {
-      const filasGuardar = filas
+      const filasGuardar = activas
         .filter((fila) => fila.precio.trim() !== "")
         .map((fila) => ({
           valores_ids: fila.valores_ids,
-          precio: Number(fila.precio),
+          precio: parsearPrecioMxn(fila.precio) as number,
         }));
 
-      await guardarPreciosProducto(productoSel, atributosPrecio, filasGuardar);
+      await guardarPreciosProducto(
+        productoSel,
+        atributosPrecio,
+        filasGuardar,
+        precios.map((p) => ({
+          valores_ids: p.valores_ids,
+          precio: p.precio,
+        })),
+      );
       const data = await obtenerPreciosProducto(productoSel);
       setPrecios(data.precios);
       setPreciosInactivos(data.inactivos);
@@ -976,29 +1044,58 @@ function PreciosContent() {
                       <th className="text-right font-medium text-gray-500 dark:text-gray-400 px-3 py-2 w-40">
                         Precio MXN
                       </th>
+                      <th className="text-right font-medium text-gray-500 dark:text-gray-400 px-3 py-2 w-24">
+                        Acciones
+                      </th>
                     </tr>
                   </thead>
                   <tbody>
                     {filasFiltradas.map((fila) => (
                       <tr
                         key={fila.key}
-                        className="border-t border-gray-100 dark:border-gray-800"
+                        className={`border-t border-gray-100 dark:border-gray-800 ${
+                          fila.eliminar ? "opacity-50" : ""
+                        }`}
                       >
-                        <td className="px-3 py-1.5 text-gray-700 dark:text-gray-300">
+                        <td
+                          className={`px-3 py-1.5 text-gray-700 dark:text-gray-300 ${
+                            fila.eliminar ? "line-through" : ""
+                          }`}
+                        >
                           {fila.etiqueta}
                         </td>
                         <td className="px-3 py-1.5 text-right">
                           <input
                             type="number"
-                            min={0}
+                            min={0.01}
                             step={0.01}
                             value={fila.precio}
+                            disabled={fila.eliminar}
                             onChange={(e) =>
                               actualizarPrecio(fila.key, e.target.value)
                             }
                             placeholder="Sin precio"
-                            className="w-32 border border-gray-300 dark:border-gray-600 rounded-lg px-2.5 py-1.5 text-sm text-right bg-white dark:bg-gray-950 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                            className="w-32 border border-gray-300 dark:border-gray-600 rounded-lg px-2.5 py-1.5 text-sm text-right bg-white dark:bg-gray-950 focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:bg-gray-100 disabled:text-gray-400"
                           />
+                        </td>
+                        <td className="px-3 py-1.5 text-right">
+                          {fila.eliminar ? (
+                            <button
+                              type="button"
+                              onClick={() => marcarEliminar(fila.key, false)}
+                              className="text-xs text-blue-600 dark:text-blue-400 hover:underline"
+                            >
+                              Deshacer
+                            </button>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => marcarEliminar(fila.key, true)}
+                              className="text-xs text-red-600 dark:text-red-400 hover:underline"
+                            >
+                              Eliminar
+                            </button>
+                          )}
                         </td>
                       </tr>
                     ))}

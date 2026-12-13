@@ -18,8 +18,9 @@ import {
   type PeriodoKey,
 } from "@/lib/utils/periodos";
 import {
-  indexarVendedores,
+  indexarNombresVendedores,
   listarVendedores,
+  obtenerNombresUsuarios,
   vendedoresParaFiltro,
   type Vendedor,
 } from "@/lib/services/vendedores";
@@ -69,6 +70,9 @@ export function useReportesContables(
   const [sucursalSeleccionada, setSucursalSeleccionadaState] = useState("");
   const [marcaSeleccionada, setMarcaSeleccionadaState] = useState("");
   const [pedidos, setPedidos] = useState<PedidoReporteContable[]>([]);
+  const [nombresExtra, setNombresExtra] = useState<Map<string, string>>(
+    () => new Map(),
+  );
   const [gastos, setGastos] = useState<GastoCaja[]>([]);
   const [resumenEfectivo, setResumenEfectivo] = useState<
     ResumenEfectivoSucursal[]
@@ -187,6 +191,33 @@ export function useReportesContables(
   ]);
 
   useEffect(() => {
+    const ids = new Set<string>();
+    for (const pedido of pedidos) {
+      for (const id of [
+        pedido.cajero_id,
+        pedido.saldo_cobrado_por,
+        pedido.reembolso_realizado_por,
+      ]) {
+        if (id) ids.add(id);
+      }
+      for (const pago of pedido.pagos_pedido ?? []) {
+        if (pago.cobrado_por) ids.add(pago.cobrado_por);
+      }
+    }
+
+    let ignore = false;
+    obtenerNombresUsuarios(ids.size === 0 ? [] : [...ids])
+      .then((nombres) => {
+        if (!ignore) setNombresExtra(nombres);
+      })
+      .catch(() => {});
+
+    return () => {
+      ignore = true;
+    };
+  }, [pedidos]);
+
+  useEffect(() => {
     if (!rangoValido || sinAlcance) return;
     let ignore = false;
 
@@ -297,10 +328,13 @@ export function useReportesContables(
     reembolsosTrigger,
   ]);
 
-  const nombresVendedores = useMemo(
-    () => indexarVendedores(vendedores),
-    [vendedores],
-  );
+  const nombresVendedores = useMemo(() => {
+    const base = indexarNombresVendedores(vendedores);
+    if (nombresExtra.size === 0) return base;
+    const combinado = new Map(nombresExtra);
+    for (const [id, nombre] of base) combinado.set(id, nombre);
+    return combinado;
+  }, [vendedores, nombresExtra]);
 
   const nombresSucursales = useMemo(
     () => indexarSucursales(sucursales),
