@@ -1,12 +1,12 @@
 "use client";
 
-import React, { useState, useMemo, useEffect, useCallback, useRef } from "react";
+import React, { useState, useMemo, useEffect, useCallback, useDeferredValue, useRef } from "react";
 import { useAuth } from "@/lib/hooks/useAuth";
 import { useToast } from "@/components/ui/Toast";
 import { ThemeToggle } from "@/components/ui/ThemeToggle";
 import { usePedidosKanban } from "@/lib/hooks/usePedidosKanban";
 import { usePersistentState } from "@/lib/hooks/usePersistentState";
-import { fetchProductionAreas, fetchUserRole } from "@/lib/services/workflow";
+import { fetchProductionAreas } from "@/lib/services/workflow";
 import { AREAS_PRODUCCION_DATA, RUTAS_PRODUCCION, NOMBRE_EMPRESA, WIP_LIMITS } from "@/lib/utils/constantes";
 import { Logo } from "@/components/ui/Logo";
 import { getSlaLevel } from "@/lib/utils/pedido";
@@ -86,12 +86,12 @@ function filtrarColumnas(
   },
 ): Record<string, Pedido[]> {
   const { busqueda, filtroCorreccion, filtroRuta, filtroSla, soloMios, soloAsignados, usuarioId, areaFiltro } = filtros;
+  const term = busqueda ? busqueda.toLowerCase() : "";
   let result: Record<string, Pedido[]> = {};
 
   for (const [area, pedidos] of Object.entries(columnas)) {
     const filtrados = pedidos.filter((p) => {
-      if (busqueda) {
-        const term = busqueda.toLowerCase();
+      if (term) {
         const matchCliente = p.cliente_nombre.toLowerCase().includes(term);
         const matchPedido = p.numero_pedido?.toLowerCase().includes(term);
         const matchTelefono = p.cliente_telefono?.toLowerCase().includes(term);
@@ -130,24 +130,13 @@ function filtrarColumnas(
 }
 
 export default function KanbanPage() {
-  const { session, signOut } = useAuth();
+  const { session, profile, signOut, perfilCargando } = useAuth();
   const { showError, showSuccess } = useToast();
   const searchRef = useRef<HTMLInputElement>(null);
-  const [rol, setRol] = useState<string | null | undefined>(undefined);
-
-  useEffect(() => {
-    if (!session?.user?.id) return;
-    fetchUserRole()
-      .then((r) => setRol(r))
-      .catch(() => {
-        setRol(null);
-        showError("Error al verificar permisos de usuario.");
-      });
-  }, [session?.user?.id, showError]);
-
-  const rolCargando = rol === undefined;
+  const rol = profile?.rol ?? null;
+  const rolCargando = perfilCargando;
   const roleOverride = useRoleOverride();
-  const rolVista = resolverRolEfectivo(rol ?? null, roleOverride);
+  const rolVista = resolverRolEfectivo(rol, roleOverride);
   const areaFiltro = getDepartamentoFromRol(rolVista);
   const usuarioId = session?.user?.id ?? null;
 
@@ -189,6 +178,7 @@ export default function KanbanPage() {
     columnas,
     pedidos,
     cargando,
+    reloj,
     getNextForPedido,
     avanzarPedido,
     cancelarPedido,
@@ -235,18 +225,34 @@ export default function KanbanPage() {
     return { total, vencidos, proximos, correcciones };
   }, [columnas]);
 
+  const busquedaDiferida = useDeferredValue(busqueda);
   const hayFiltrosActivos = busqueda !== "" || filtroCorreccion !== "" || filtroRuta !== "" || filtroSla !== "";
 
-  const columnasFiltradas = filtrarColumnas(columnas, {
-    busqueda,
-    filtroCorreccion,
-    filtroRuta,
-    filtroSla,
-    soloMios,
-    soloAsignados,
-    usuarioId,
-    areaFiltro,
-  });
+  const columnasFiltradas = useMemo(
+    () =>
+      filtrarColumnas(columnas, {
+        busqueda: busquedaDiferida,
+        filtroCorreccion,
+        filtroRuta,
+        filtroSla,
+        soloMios,
+        soloAsignados,
+        usuarioId,
+        areaFiltro,
+      }),
+    [
+      columnas,
+      busquedaDiferida,
+      filtroCorreccion,
+      filtroRuta,
+      filtroSla,
+      soloMios,
+      soloAsignados,
+      usuarioId,
+      // eslint-disable-next-line react-hooks/preserve-manual-memoization
+      areaFiltro,
+    ],
+  );
 
   const metricas = useMemo(
     () => computeMetrics(columnasFiltradas, areas.filter((a) => a.id !== "entregado")),
@@ -273,18 +279,28 @@ export default function KanbanPage() {
 
   const detailOpen = pedidoDetalle !== null;
 
-  function handleCloseDetail() {
+  const handleCloseDetail = useCallback(() => {
     setPedidoDetalle(null);
-  }
+  }, []);
 
-  function handleToggleColumn(areaId: string) {
+  const handleClickDetalle = useCallback((pedido: Pedido) => {
+    setPedidoDetalle(pedido);
+  }, []);
+
+  const handleToggleColumn = useCallback((areaId: string) => {
     setCollapsedColumns((prev) => {
       const next = new Set(prev);
       if (next.has(areaId)) next.delete(areaId);
       else next.add(areaId);
       return next;
     });
-  }
+  }, []);
+
+  const handleDropInvalido = useCallback(
+    (areaNombre: string) =>
+      showError(`Movimiento no permitido hacia ${areaNombre}.`),
+    [showError],
+  );
 
   function abrirDesdeNotificacion(pedidoId: string) {
     const p = pedidos.find((x) => x.id === pedidoId);
@@ -374,7 +390,7 @@ export default function KanbanPage() {
 
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [detailOpen, recargar, setVistaLista, setMetricsVisible, setSoloMios]);
+  }, [detailOpen, recargar, setVistaLista, setMetricsVisible, setSoloMios, handleCloseDetail]);
 
   if (rolCargando) {
     return (
@@ -661,7 +677,7 @@ export default function KanbanPage() {
             onRegresarPedido={rol && ROL_PERMITIDOS_REGRESAR.includes(rol) ? regresarPedido : undefined}
             getTiempoEnColumna={getTiempoEnColumna}
             getTiempoEnColumnaNivel={getTiempoEnColumnaNivel}
-            onClickDetalle={(p) => setPedidoDetalle(p)}
+            onClickDetalle={handleClickDetalle}
             areaFiltro={areaFiltro}
           />
         ) : (
@@ -680,16 +696,15 @@ export default function KanbanPage() {
             getTiempoEnColumna={getTiempoEnColumna}
             getTiempoEnColumnaNivel={getTiempoEnColumnaNivel}
             hayFiltrosActivos={hayFiltrosActivos}
-            onClickDetalle={(p) => setPedidoDetalle(p)}
+            onClickDetalle={handleClickDetalle}
             collapsedColumns={collapsedColumns}
             onToggleColumnCollapse={handleToggleColumn}
             wipLimits={WIP_LIMITS}
-            onDropInvalido={(areaNombre) =>
-              showError(`Movimiento no permitido hacia ${areaNombre}.`)
-            }
+            onDropInvalido={handleDropInvalido}
             usuarioId={session?.user?.id ?? null}
             onCambiarPrioridad={cambiarPrioridad}
             onAsignar={asignarOperador}
+            reloj={reloj}
           />
         )}
       </div>

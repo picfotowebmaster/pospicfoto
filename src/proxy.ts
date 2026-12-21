@@ -35,40 +35,21 @@ function getAdminClient() {
   return _adminClient;
 }
 
-const _profileCache = new Map<string, { rol: string | null; expiresAt: number }>();
-const CACHE_TTL = 60_000;
-
-async function getUserRol(user: User): Promise<string | null> {
-  const metaRol = (user.user_metadata as Record<string, unknown> | null)?.rol;
-  if (typeof metaRol === "string" && metaRol.length > 0) {
-    return metaRol;
-  }
-
-  const cached = _profileCache.get(user.id);
-  if (cached && cached.expiresAt > Date.now()) {
-    return cached.rol;
-  }
-
-  const admin = getAdminClient();
-  const { data: profile } = await admin
+async function getUserRol(
+  user: User,
+  supabase: ReturnType<typeof createServerClient>,
+): Promise<string | null> {
+  const client = getAdminConfig() ? getAdminClient() : supabase;
+  const { data: profile } = await client
     .from("profiles")
     .select("rol")
     .eq("id", user.id)
-    .single() as { data: { rol: string } | null };
+    .maybeSingle() as { data: { rol: string } | null };
 
-  const rol = (profile as { rol: string } | null)?.rol ?? null;
-
-  _profileCache.set(user.id, { rol, expiresAt: Date.now() + CACHE_TTL });
-  if (_profileCache.size > 500) {
-    const oldest = [..._profileCache.entries()]
-      .sort((a, b) => a[1].expiresAt - b[1].expiresAt)[0];
-    if (oldest) _profileCache.delete(oldest[0]);
-  }
-
-  return rol;
+  return profile?.rol ?? null;
 }
 
-export async function middleware(request: NextRequest) {
+export async function proxy(request: NextRequest) {
   const config = getSupabaseConfig();
   if (!config) {
     return NextResponse.next();
@@ -114,12 +95,12 @@ export async function middleware(request: NextRequest) {
   }
 
   if (user && pathname === "/auth/login") {
-    const rol = await getUserRol(user);
+    const rol = await getUserRol(user, supabase);
     return NextResponse.redirect(new URL(rutaInicioPorRol(rol), request.url));
   }
 
   if (user && pathname === "/") {
-    const rol = await getUserRol(user);
+    const rol = await getUserRol(user, supabase);
 
     if (rol === "mostrador") {
       return NextResponse.redirect(new URL("/mostrador", request.url));
@@ -127,7 +108,7 @@ export async function middleware(request: NextRequest) {
   }
 
   if (user && (pathname.startsWith("/produccion/taller") || pathname.startsWith("/produccion/corte") || pathname.startsWith("/produccion/kanban"))) {
-    const rol = await getUserRol(user);
+    const rol = await getUserRol(user, supabase);
 
     if (!rol) {
       return NextResponse.redirect(new URL("/mostrador?mensaje=perfil_no_encontrado", request.url));
@@ -139,7 +120,7 @@ export async function middleware(request: NextRequest) {
   }
 
   if (user && pathname.startsWith("/contabilidad")) {
-    const rol = await getUserRol(user);
+    const rol = await getUserRol(user, supabase);
 
     if (!rol) {
       return NextResponse.redirect(new URL("/mostrador?mensaje=perfil_no_encontrado", request.url));
@@ -159,7 +140,7 @@ export async function middleware(request: NextRequest) {
   }
 
   if (user && pathname.startsWith("/mostrador") && !pathname.startsWith("/mostrador/ticket")) {
-    const rol = await getUserRol(user);
+    const rol = await getUserRol(user, supabase);
 
     if (rol === "contador") {
       return NextResponse.redirect(new URL("/contabilidad", request.url));
@@ -167,7 +148,7 @@ export async function middleware(request: NextRequest) {
   }
 
   if (user && pathname.startsWith("/admin")) {
-    const rol = await getUserRol(user);
+    const rol = await getUserRol(user, supabase);
 
     if (!rol) {
       return NextResponse.redirect(new URL("/mostrador?mensaje=perfil_no_encontrado", request.url));

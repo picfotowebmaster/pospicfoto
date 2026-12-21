@@ -21,6 +21,7 @@ import {
   contarPedidos,
 } from "./pedidos";
 import type { PedidoDraft } from "@/lib/supabase/types";
+import { invalidateQueryCache } from "@/lib/utils/queryCache";
 
 vi.mock("@/lib/services/historial", () => ({
   upsertHistorial: vi.fn().mockResolvedValue({ id: "h1", nombre: "", atributos: {}, veces_usado: 1, ultimo_uso: "" }),
@@ -876,7 +877,10 @@ describe("colaboración de pedidos", () => {
 });
 
 describe("buscarClientes", () => {
-  beforeEach(() => vi.clearAllMocks());
+  beforeEach(() => {
+    vi.clearAllMocks();
+    invalidateQueryCache();
+  });
 
   it("retorna vacío con menos de 2 caracteres", async () => {
     const result = await buscarClientes("a");

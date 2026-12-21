@@ -2,37 +2,21 @@
 
 import { Button } from "@/components/ui/Button";
 import { useAuth } from "@/lib/hooks/useAuth";
-import { getSupabase } from "@/lib/supabase/client";
 import { ThemeToggle } from "@/components/ui/ThemeToggle";
 import { NOMBRE_EMPRESA } from "@/lib/utils/constantes";
 import { Logo } from "@/components/ui/Logo";
 import RoleSwitcher from "@/app/_components/RoleSwitcher";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { useState, useEffect } from "react";
-import type { Profile } from "@/lib/supabase/types";
 
 export default function AdminLayout({
   children,
 }: {
   children: React.ReactNode;
 }) {
-  const { session, signOut } = useAuth();
+  const { session, profile, signOut } = useAuth();
   const pathname = usePathname();
-  const [rol, setRol] = useState<string | null>(null);
-
-  useEffect(() => {
-    if (!session?.user?.id) return;
-    const supabase = getSupabase();
-    supabase
-      .from("profiles")
-      .select("rol")
-      .eq("id", session.user.id)
-      .single()
-      .then(({ data }: { data: Pick<Profile, "rol"> | null }) => {
-        if (data) setRol(data.rol);
-      });
-  }, [session?.user?.id]);
+  const rol = profile?.rol ?? null;
 
   const tabs = [
     { href: "/admin", label: "Catálogo" },

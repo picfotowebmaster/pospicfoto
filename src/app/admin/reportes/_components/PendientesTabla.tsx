@@ -1,6 +1,5 @@
 "use client";
 
-import { useMemo, useState } from "react";
 import { Badge } from "@/components/ui/Badge";
 import { Paginador } from "@/app/admin/pedidos/_components/Paginador";
 import { ESTADOS_PEDIDO, AREAS_PRODUCCION_DATA } from "@/lib/utils/constantes";
@@ -8,6 +7,9 @@ import type { Pedido } from "@/lib/supabase/types";
 
 interface Props {
   pedidos: Pedido[];
+  total: number;
+  pagina: number;
+  onPaginaChange: (pagina: number) => void;
 }
 
 const POR_PAGINA = 30;
@@ -25,22 +27,21 @@ function diasHasta(fechaEntrega: string): { dias: number; vencido: boolean } {
   return { dias: diff, vencido: diff < 0 };
 }
 
-export function PendientesTabla({ pedidos }: Props) {
-  const [pagina, setPagina] = useState(1);
-  const totalPaginas = Math.max(1, Math.ceil(pedidos.length / POR_PAGINA));
+export function PendientesTabla({
+  pedidos,
+  total,
+  pagina,
+  onPaginaChange,
+}: Props) {
+  const totalPaginas = Math.max(1, Math.ceil(total / POR_PAGINA));
   const paginaActual = Math.min(pagina, totalPaginas);
-
-  const visibles = useMemo(() => {
-    const inicio = (paginaActual - 1) * POR_PAGINA;
-    return pedidos.slice(inicio, inicio + POR_PAGINA);
-  }, [pedidos, paginaActual]);
 
   return (
     <div className="bg-white dark:bg-gray-900 rounded-xl shadow p-4">
       <h3 className="text-sm font-semibold text-gray-500 dark:text-gray-400 uppercase tracking-wide mb-4">
-        Pendientes de entrega ({pedidos.length})
+        Pendientes de entrega ({total})
       </h3>
-      {pedidos.length === 0 ? (
+      {total === 0 ? (
         <div className="text-center text-gray-400 dark:text-gray-500 py-10 text-sm">
           No hay pedidos pendientes
         </div>
@@ -60,7 +61,7 @@ export function PendientesTabla({ pedidos }: Props) {
                 </tr>
               </thead>
               <tbody>
-                {visibles.map((p) => {
+                {pedidos.map((p) => {
                   const { dias, vencido } = diasHasta(p.fecha_entrega);
                   const area = AREAS_PRODUCCION_DATA.find((a) => a.id === p.area_actual);
                   const estadoDef = ESTADOS_PEDIDO.find((e) => e.value === p.estado);
@@ -106,9 +107,9 @@ export function PendientesTabla({ pedidos }: Props) {
           <Paginador
             pagina={paginaActual}
             hasMore={paginaActual < totalPaginas}
-            total={pedidos.length}
+            total={total}
             porPagina={POR_PAGINA}
-            onChange={setPagina}
+            onChange={onPaginaChange}
             etiqueta="pedido"
           />
         </div>

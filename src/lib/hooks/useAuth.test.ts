@@ -48,6 +48,33 @@ describe("useAuth", () => {
     });
   });
 
+  it("comparte una sola consulta de sesión y perfil entre varios consumidores", async () => {
+    const mockSession = { user: { id: "user-2" } };
+    vi.mocked(supabase.auth.getSession).mockResolvedValue({
+      data: { session: mockSession },
+    } as never);
+
+    vi.mocked(supabase.from).mockReturnValue({
+      select: vi.fn().mockReturnThis(),
+      eq: vi.fn().mockReturnThis(),
+      single: vi.fn().mockResolvedValue({
+        data: { id: "user-2", rol: "admin", nombre: "Ana" },
+        error: null,
+      }),
+    } as ReturnType<typeof supabase.from>);
+
+    const primero = renderHook(() => useAuth());
+    const segundo = renderHook(() => useAuth());
+
+    await waitFor(() => {
+      expect(primero.result.current.profile).not.toBeNull();
+      expect(segundo.result.current.profile).not.toBeNull();
+    });
+
+    expect(supabase.auth.getSession).toHaveBeenCalledTimes(1);
+    expect(supabase.from).toHaveBeenCalledTimes(1);
+  });
+
   it("signIn llama a supabase", async () => {
     vi.mocked(supabase.auth.signInWithPassword).mockResolvedValue({
       data: { user: { id: "1" }, session: null },

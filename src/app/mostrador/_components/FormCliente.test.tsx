@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ComponentProps } from "react";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -46,6 +46,10 @@ function renderForm(overrides: Partial<ComponentProps<typeof FormCliente>> = {})
 }
 
 describe("FormCliente", () => {
+  beforeAll(async () => {
+    await import("react-datepicker");
+  });
+
   beforeEach(() => {
     process.env.NEXT_PUBLIC_FACTURACION_HABILITADA = "true";
     vi.mocked(buscarClienteFiscal).mockReset();
@@ -55,17 +59,19 @@ describe("FormCliente", () => {
     process.env.NEXT_PUBLIC_FACTURACION_HABILITADA = "true";
   });
 
-  it("muestra el calendario y las horas en español", () => {
+  it("muestra el calendario y las horas en español", async () => {
     renderForm();
 
-    expect(screen.getByLabelText(/Fecha de Entrega/i)).toHaveAttribute(
-      "placeholder",
-      "Seleccionar fecha...",
-    );
-    expect(screen.getByLabelText(/Hora de Entrega/i)).toHaveAttribute(
-      "placeholder",
-      "Seleccionar hora...",
-    );
+    expect(
+      await screen.findByLabelText(/Fecha de Entrega/i, undefined, {
+        timeout: 8000,
+      }),
+    ).toHaveAttribute("placeholder", "Seleccionar fecha...");
+    expect(
+      await screen.findByLabelText(/Hora de Entrega/i, undefined, {
+        timeout: 8000,
+      }),
+    ).toHaveAttribute("placeholder", "Seleccionar hora...");
   });
 
   it("guarda la fecha elegida en el formato ISO del pedido", async () => {
@@ -76,7 +82,7 @@ describe("FormCliente", () => {
       onFechaEntregaChange,
     });
 
-    const fecha = screen.getByLabelText(/Fecha de Entrega/i);
+    const fecha = await screen.findByLabelText(/Fecha de Entrega/i);
     expect(fecha).toHaveValue("15/05/2026");
     await user.click(fecha);
     const siguienteDia = document.querySelector(
@@ -93,7 +99,7 @@ describe("FormCliente", () => {
     const onHoraEntregaChange = vi.fn();
     renderForm({ onHoraEntregaChange });
 
-    await user.click(screen.getByLabelText(/Hora de Entrega/i));
+    await user.click(await screen.findByLabelText(/Hora de Entrega/i));
     await user.click(screen.getByRole("option", { name: "13:30" }));
 
     expect(onHoraEntregaChange).toHaveBeenCalledWith("13:30");

@@ -157,4 +157,46 @@ describe("useAutocompletar", () => {
 
     expect(result.current.abierto).toBe(false);
   });
+
+  it("ignora la respuesta de una búsqueda anterior si llega tarde", async () => {
+    let resolverVieja!: (items: typeof mockItems) => void;
+    let resolverNueva!: (items: typeof mockItems) => void;
+    const peticionVieja = new Promise<typeof mockItems>((resolve) => {
+      resolverVieja = resolve;
+    });
+    const peticionNueva = new Promise<typeof mockItems>((resolve) => {
+      resolverNueva = resolve;
+    });
+    fetchFn
+      .mockReturnValueOnce(peticionVieja)
+      .mockReturnValueOnce(peticionNueva);
+
+    const { result } = mkHook();
+
+    act(() => {
+      result.current.buscar("Fo");
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(250);
+    });
+
+    act(() => {
+      result.current.buscar("Foto");
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(250);
+    });
+
+    await act(async () => {
+      resolverNueva(mockItems);
+      await Promise.resolve();
+    });
+
+    await act(async () => {
+      resolverVieja([{ id: "viejo", nombre: "Resultado viejo" }]);
+      await Promise.resolve();
+    });
+
+    expect(result.current.opciones).toEqual(mockItems);
+  });
 });

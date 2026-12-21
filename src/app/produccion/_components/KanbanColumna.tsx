@@ -1,6 +1,7 @@
 "use client";
 
-import React, { useMemo, useState, type DragEvent } from "react";
+import React, { useMemo, useRef, useState, type DragEvent } from "react";
+import { useVirtualizer } from "@tanstack/react-virtual";
 import { KanbanTarjeta } from "./KanbanTarjeta";
 import { Tooltip } from "@/components/ui/Tooltip";
 import { getKanbanDrag, isValidKanbanDrop, setKanbanDrag } from "./kanbanDrag";
@@ -30,7 +31,11 @@ interface KanbanColumnaProps {
   onClickDetalle?: (pedido: Pedido) => void;
   columnRef?: (el: HTMLDivElement | null) => void;
   onDropInvalido?: (areaNombre: string) => void;
+  reloj?: number;
 }
+
+const VIRTUALIZAR_DESDE = 30;
+const ALTO_ESTIMADO_TARJETA = 190;
 
 const COLOR_MAP: Record<string, { bg: string; text: string; border: string; dot: string }> = {
   "bg-yellow-500": { bg: "bg-yellow-50 dark:bg-yellow-900/30", text: "text-yellow-800 dark:text-yellow-300", border: "border-yellow-400 dark:border-yellow-700", dot: "bg-yellow-500" },
@@ -67,9 +72,11 @@ export function KanbanColumna({
   onClickDetalle,
   columnRef,
   onDropInvalido,
+  reloj,
 }: KanbanColumnaProps) {
   const colores = COLOR_MAP[area.color] || COLOR_MAP["bg-gray-500"];
   const [dragOver, setDragOver] = useState(false);
+  const scrollRef = useRef<HTMLDivElement>(null);
 
   const ordenados = useMemo(() => {
     return [...pedidos].sort((a, b) => {
@@ -84,6 +91,36 @@ export function KanbanColumna({
 
   const count = pedidos.length;
   const isOverWip = wipLimit && count > wipLimit;
+  const usarVirtual = ordenados.length > VIRTUALIZAR_DESDE;
+
+  // eslint-disable-next-line react-hooks/incompatible-library
+  const virtualizer = useVirtualizer({
+    count: usarVirtual ? ordenados.length : 0,
+    getScrollElement: () => scrollRef.current,
+    estimateSize: () => ALTO_ESTIMADO_TARJETA,
+    overscan: 4,
+  });
+
+  const renderTarjeta = (pedido: Pedido) => (
+    <KanbanTarjeta
+      key={pedido.id}
+      pedido={pedido}
+      nextAreas={getNextForPedido(pedido)}
+      onAvanzarPedido={onAvanzarPedido}
+      onCancelarPedido={onCancelarPedido}
+      onRegresarPedido={onRegresarPedido}
+      tiempoEnColumna={getTiempoEnColumna?.(pedido.id)}
+      tiempoEnColumnaNivel={getTiempoEnColumnaNivel?.(pedido.id)}
+      usuarioId={usuarioId}
+      onCambiarPrioridad={onCambiarPrioridad}
+      onAsignar={onAsignar}
+      modoSeleccion={modoSeleccion}
+      isSelected={selectedIds?.has(pedido.id) ?? false}
+      onToggleSeleccion={onToggleSeleccion}
+      onClickDetalle={onClickDetalle}
+      reloj={reloj}
+    />
+  );
 
   function handleDragOver(e: DragEvent) {
     e.preventDefault();
@@ -195,32 +232,50 @@ export function KanbanColumna({
       )}
 
       {!isCollapsed && (
-        <div className="flex-1 overflow-y-auto p-2 space-y-2 max-h-[calc(100vh-200px)]">
-          {ordenados.map((pedido) => (
-            <KanbanTarjeta
-              key={pedido.id}
-              pedido={pedido}
-              nextAreas={getNextForPedido(pedido)}
-              onAvanzarPedido={onAvanzarPedido}
-              onCancelarPedido={onCancelarPedido}
-              onRegresarPedido={onRegresarPedido}
-              tiempoEnColumna={getTiempoEnColumna?.(pedido.id)}
-              tiempoEnColumnaNivel={getTiempoEnColumnaNivel?.(pedido.id)}
-              usuarioId={usuarioId}
-              onCambiarPrioridad={onCambiarPrioridad}
-              onAsignar={onAsignar}
-              modoSeleccion={modoSeleccion}
-              isSelected={selectedIds?.has(pedido.id) ?? false}
-              onToggleSeleccion={onToggleSeleccion}
-              onClickDetalle={onClickDetalle ? () => onClickDetalle(pedido) : undefined}
-            />
-          ))}
-          {pedidos.length === 0 && (
+        <div
+          ref={scrollRef}
+          className="flex-1 overflow-y-auto p-2 max-h-[calc(100vh-200px)]"
+        >
+          {ordenados.length === 0 ? (
             <div className="text-center py-8 space-y-2">
               <i className={`fas ${dragOver ? "fa-arrow-down" : "fa-inbox"} text-2xl ${dragOver ? "text-blue-400 dark:text-blue-500 animate-bounce" : "text-gray-200 dark:text-gray-600"}`} />
               <p className="text-xs text-gray-300 dark:text-gray-600 italic">
                 {dragOver ? "Suelta aquí" : "Sin pedidos"}
               </p>
+            </div>
+          ) : usarVirtual ? (
+            <div
+              style={{
+                height: virtualizer.getTotalSize(),
+                position: "relative",
+                width: "100%",
+              }}
+            >
+              {virtualizer.getVirtualItems().map((virtualItem) => {
+                const pedido = ordenados[virtualItem.index];
+                if (!pedido) return null;
+                return (
+                  <div
+                    key={pedido.id}
+                    data-index={virtualItem.index}
+                    ref={virtualizer.measureElement}
+                    style={{
+                      position: "absolute",
+                      top: 0,
+                      left: 0,
+                      width: "100%",
+                      transform: `translateY(${virtualItem.start}px)`,
+                      paddingBottom: 8,
+                    }}
+                  >
+                    {renderTarjeta(pedido)}
+                  </div>
+                );
+              })}
+            </div>
+          ) : (
+            <div className="space-y-2">
+              {ordenados.map(renderTarjeta)}
             </div>
           )}
         </div>

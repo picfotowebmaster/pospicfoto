@@ -1,5 +1,6 @@
 "use client";
 
+import { useEffect, useId, useRef } from "react";
 import { Button } from "@/components/ui/Button";
 import { RUTAS_PRODUCCION } from "@/lib/utils/constantes";
 import type {
@@ -51,6 +52,20 @@ export function ModalConfirmarPedido({
   onConfirm,
   onCancel,
 }: ModalConfirmarPedidoProps) {
+  const titleId = useId();
+  const onCancelRef = useRef(onCancel);
+  useEffect(() => {
+    onCancelRef.current = onCancel;
+  }, [onCancel]);
+  useEffect(() => {
+    if (!open) return;
+    const handleKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && !cargando) onCancelRef.current();
+    };
+    document.addEventListener("keydown", handleKey);
+    return () => document.removeEventListener("keydown", handleKey);
+  }, [open, cargando]);
+
   if (!open) return null;
 
   const saldo = Math.max(0, total - anticipo);
@@ -77,10 +92,15 @@ export function ModalConfirmarPedido({
   return (
     <div className="fixed inset-0 z-60 flex items-center justify-center p-4">
       <div className="fixed inset-0 bg-black/40 dark:bg-black/60" onClick={onCancel} />
-      <div className="relative bg-white dark:bg-gray-900 rounded-2xl shadow-2xl w-full max-w-lg max-h-[90vh] flex flex-col animate-[fadeIn_150ms_ease-out]">
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={titleId}
+        className="relative bg-white dark:bg-gray-900 rounded-2xl shadow-2xl w-full max-w-lg max-h-[90vh] flex flex-col animate-[fadeIn_150ms_ease-out]"
+      >
         <div className="px-5 py-4 border-b border-gray-200 dark:border-gray-700 flex items-center justify-between">
           <div>
-            <h2 className="text-lg font-bold text-gray-900 dark:text-gray-100">
+            <h2 id={titleId} className="text-lg font-bold text-gray-900 dark:text-gray-100">
               Confirmar pedido
             </h2>
             <p className="text-xs text-gray-500 dark:text-gray-400">

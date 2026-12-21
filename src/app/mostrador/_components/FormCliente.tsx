@@ -1,7 +1,8 @@
 "use client";
 
 import React, { useEffect, useRef, useState } from "react";
-import DatePicker from "react-datepicker";
+import dynamic from "next/dynamic";
+import "react-datepicker/dist/react-datepicker.css";
 import { es } from "date-fns/locale";
 import { Autocompletar } from "@/components/ui/Autocompletar";
 import { useAutocompletar } from "@/lib/hooks/useAutocompletar";
@@ -11,6 +12,18 @@ import { redondearA30Min } from "@/lib/utils/pedido";
 import { REGIMENES_FISCALES, USOS_CFDI } from "@/lib/utils/fiscalCatalogos";
 import { cpValido, normalizarRfc, rfcValido } from "@/lib/utils/fiscal";
 import { facturacionHabilitada } from "@/lib/config/features";
+
+type DatePickerProps = React.ComponentProps<
+  typeof import("react-datepicker").default
+>;
+
+const DatePicker = dynamic(
+  () =>
+    import("react-datepicker").then((mod) => ({
+      default: mod.default as unknown as React.ComponentType<DatePickerProps>,
+    })),
+  { ssr: false },
+);
 
 function fechaLocal(fecha: string): Date | null {
   if (!fecha) return null;

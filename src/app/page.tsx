@@ -7,6 +7,7 @@ import { Logo } from "@/components/ui/Logo";
 import { ThemeToggle } from "@/components/ui/ThemeToggle";
 import { AREAS_PRODUCCION_DATA, ESTADOS_PEDIDO, NOMBRE_EMPRESA } from "@/lib/utils/constantes";
 import { esAdminRol, esRolProduccion, puedeVerIngresos } from "@/lib/utils/roles";
+import { fechaNegocio } from "@/lib/utils/fechas";
 import Link from "next/link";
 
 const formatearMoneda = (monto: number) =>
@@ -42,48 +43,51 @@ export default async function DashboardPage() {
     redirect("/contabilidad");
   }
 
-  const today = new Date().toISOString().split("T")[0];
+  const today = fechaNegocio();
+  const areasPendientes = AREAS_PRODUCCION_DATA.filter((a) => a.id !== "entregado");
 
-  const [pedidosHoyRes, pendientesRes, estadoRes] = await Promise.all([
+  const [pedidosHoyRes, ingresosRes, areasRes, estadosRes] = await Promise.all([
     supabase
       .from("pedidos")
-      .select("*", { count: "exact", head: true })
+      .select("id", { count: "exact", head: true })
       .eq("fecha_recepcion", today),
-    supabase
-      .from("pedidos")
-      .select("area_actual")
-      .neq("estado", "entregado"),
-    supabase
-      .from("pedidos")
-      .select("estado"),
+    verIngresos
+      ? supabase.from("pedidos").select("total").eq("fecha_recepcion", today)
+      : Promise.resolve({ data: null }),
+    Promise.all(
+      areasPendientes.map((area) =>
+        supabase
+          .from("pedidos")
+          .select("id", { count: "exact", head: true })
+          .eq("area_actual", area.id)
+          .neq("estado", "entregado"),
+      ),
+    ),
+    Promise.all(
+      ESTADOS_PEDIDO.map((estado) =>
+        supabase
+          .from("pedidos")
+          .select("id", { count: "exact", head: true })
+          .eq("estado", estado.value),
+      ),
+    ),
   ]);
 
   const pedidosHoy = pedidosHoyRes.count ?? 0;
-
-  const ingresosHoy = verIngresos
-    ? (
-        (
-          await supabase
-            .from("pedidos")
-            .select("total")
-            .eq("fecha_recepcion", today)
-        ).data ?? []
-      ).reduce((sum, row) => sum + (row.total ?? 0), 0)
-    : 0;
+  const ingresosHoy = ((ingresosRes.data ?? []) as { total: number | null }[]).reduce(
+    (sum, row) => sum + (row.total ?? 0),
+    0,
+  );
 
   const pendientesPorArea: Record<string, number> = {};
-  for (const row of pendientesRes.data ?? []) {
-    const area = (row as { area_actual: string | null }).area_actual;
-    if (area) pendientesPorArea[area] = (pendientesPorArea[area] ?? 0) + 1;
-  }
+  areasPendientes.forEach((area, index) => {
+    pendientesPorArea[area.id] = areasRes[index]?.count ?? 0;
+  });
 
   const estadoPorEstado: Record<string, number> = {};
-  for (const row of estadoRes.data ?? []) {
-    const est = (row as { estado: string | null }).estado;
-    if (est) estadoPorEstado[est] = (estadoPorEstado[est] ?? 0) + 1;
-  }
-
-  const areasPendientes = AREAS_PRODUCCION_DATA.filter((a) => a.id !== "entregado");
+  ESTADOS_PEDIDO.forEach((estado, index) => {
+    estadoPorEstado[estado.value] = estadosRes[index]?.count ?? 0;
+  });
 
   return (
     <div className="min-h-screen bg-gray-100 dark:bg-gray-950">

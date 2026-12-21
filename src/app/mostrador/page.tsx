@@ -28,10 +28,16 @@ import { fechaNegocio, horaNegocio } from "@/lib/utils/fechas";
 import type { Catalogo } from "@/lib/services/catalogo";
 import { useOffline } from "@/lib/offline/useOffline";
 import { useOfflineSync } from "@/lib/offline/useOfflineSync";
-import { queueOrder, getQueueCount } from "@/lib/offline/orderQueue";
+import {
+  queueOrder,
+  getQueueCount,
+  listarPedidosFallidos,
+  retryFailedOrders,
+} from "@/lib/offline/orderQueue";
 import {
   getAllFoliosSincronizados,
   type FolioSincronizado,
+  type PedidoEnCola,
 } from "@/lib/offline/db";
 import { loadCatalog, refreshCatalog } from "@/lib/offline/catalogSync";
 import {
@@ -97,6 +103,7 @@ function MostradorContent() {
   const [foliosSincronizados, setFoliosSincronizados] = useState<
     FolioSincronizado[]
   >([]);
+  const [pedidosFallidos, setPedidosFallidos] = useState<PedidoEnCola[]>([]);
   const [confirmando, setConfirmando] = useState(false);
   const [refrescandoCatalogo, setRefrescandoCatalogo] = useState(false);
   const refrescandoRef = useRef<Promise<void> | null>(null);
@@ -183,6 +190,7 @@ function MostradorContent() {
   }, [isOnline, sucursalId]);
 
   useEffect(() => {
+    if (!isOnline) return;
     let ignore = false;
     (async () => {
       try {
@@ -193,15 +201,15 @@ function MostradorContent() {
             sucursalId,
           );
         }
-        if (!ignore) setEntidad(data);
+        if (!ignore && data) setEntidad(data);
       } catch {
-        if (!ignore) setEntidad(null);
+        // Conservar la entidad cargada desde caché si falla la red.
       }
     })();
     return () => {
       ignore = true;
     };
-  }, [profile?.entidad_emisora_id, profile?.marca_id, sucursalId]);
+  }, [isOnline, profile?.entidad_emisora_id, profile?.marca_id, sucursalId]);
 
   useEffect(() => {
     if (!isOnline) return;
@@ -237,12 +245,46 @@ function MostradorContent() {
   }, [restoreDraft]);
 
   useEffect(() => {
-    getQueueCount().then(setQueueCount).catch(() => {});
-    const interval = setInterval(() => {
-      getQueueCount().then(setQueueCount).catch(() => {});
-    }, 5000);
+    const cargarCola = () => {
+      Promise.all([getQueueCount(), listarPedidosFallidos()])
+        .then(([count, fallidos]) => {
+          setQueueCount(count);
+          setPedidosFallidos(fallidos);
+        })
+        .catch(() => {});
+    };
+    cargarCola();
+    const interval = setInterval(cargarCola, 5000);
     return () => clearInterval(interval);
   }, []);
+
+  async function reintentarFallidos() {
+    if (!session?.user.id) return;
+    try {
+      const result = await retryFailedOrders(session.user.id);
+      if (result.synced > 0) {
+        showSuccess(`${result.synced} pedido(s) sincronizado(s).`);
+      }
+      if (result.failed > 0) {
+        showError(
+          `${result.failed} pedido(s) siguen con error. Revisa el detalle.`,
+        );
+      }
+    } catch {
+      showError("No se pudieron reintentar los pedidos.");
+    } finally {
+      try {
+        const [count, fallidos] = await Promise.all([
+          getQueueCount(),
+          listarPedidosFallidos(),
+        ]);
+        setQueueCount(count);
+        setPedidosFallidos(fallidos);
+      } catch {
+        // La cola se refresca en el siguiente sondeo.
+      }
+    }
+  }
 
   async function toggleSincronizados() {
     if (mostrarSincronizados) {
@@ -258,15 +300,15 @@ function MostradorContent() {
     }
   }
 
-  function handleAgregarLinea() {
+  const handleAgregarLinea = useCallback(() => {
     setEditandoLinea(null);
     setMostrandoLinea(true);
-  }
+  }, []);
 
-  function handleEditarLinea(linea: LineaPedidoDraft) {
+  const handleEditarLinea = useCallback((linea: LineaPedidoDraft) => {
     setEditandoLinea(linea);
     setMostrandoLinea(true);
-  }
+  }, []);
 
   function handleSaveLinea(linea: LineaPedidoDraft) {
     if (editandoLinea) {
@@ -724,6 +766,40 @@ function MostradorContent() {
                 <i className="fas fa-clock mr-1" />
                 {queueCount} pedido(s) pendiente(s) de sincronizar
               </p>
+            )}
+            {pedidosFallidos.length > 0 && (
+              <div className="mt-2 border border-red-200 dark:border-red-800 rounded-lg p-2 space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <p className="text-xs font-medium text-red-700 dark:text-red-300">
+                    {pedidosFallidos.length} pedido(s) con error
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => void reintentarFallidos()}
+                    className="text-xs text-red-700 dark:text-red-300 hover:underline"
+                  >
+                    Reintentar todos
+                  </button>
+                </div>
+                <ul className="space-y-1">
+                  {pedidosFallidos.map((pedidoFallido) => (
+                    <li
+                      key={pedidoFallido.id}
+                      className="text-xs text-red-600 dark:text-red-300"
+                    >
+                      <span className="font-medium">
+                        {String(
+                          (pedidoFallido.draft as Record<string, unknown>)
+                            .cliente_nombre ?? "Pedido",
+                        )}
+                      </span>
+                      {pedidoFallido.errorMessage
+                        ? ` — ${pedidoFallido.errorMessage}`
+                        : ""}
+                    </li>
+                  ))}
+                </ul>
+              </div>
             )}
             <button
               type="button"

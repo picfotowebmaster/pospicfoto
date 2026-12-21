@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import type { ComponentProps } from "react";
-import { render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { GastosCajaPanel } from "./GastosCajaPanel";
 import type { GastoCaja } from "@/lib/supabase/types";
@@ -127,5 +127,54 @@ describe("GastosCajaPanel", () => {
     await user.click(screen.getByLabelText(/Mostrar anulados/i));
 
     expect(screen.getByText("Gasto anulado")).toBeInTheDocument();
+  });
+
+  it("inicializa la fecha dentro del periodo consultado y avisa fuera de rango", async () => {
+    const user = userEvent.setup();
+    renderPanel({
+      puedeCrear: true,
+      rango: { desde: "2020-01-01", hasta: "2020-01-31" },
+    });
+
+    await user.click(screen.getByRole("button", { name: /Agregar gasto/i }));
+    const fecha = screen.getByLabelText(/^Fecha$/i);
+    expect(fecha).toHaveValue("2020-01-31");
+
+    fireEvent.change(fecha, { target: { value: "2020-02-05" } });
+    expect(
+      screen.getByText(/no aparecerá en el periodo consultado/i),
+    ).toBeInTheDocument();
+  });
+
+  it("marca errores de campo accesibles al enviar el formulario", async () => {
+    const user = userEvent.setup();
+    renderPanel({ puedeCrear: true });
+
+    await user.click(screen.getByRole("button", { name: /Agregar gasto/i }));
+    await user.click(screen.getByRole("button", { name: /Guardar gasto/i }));
+
+    expect(screen.getByText("Escribe el concepto del gasto.")).toBeInTheDocument();
+    expect(screen.getByText("El monto debe ser mayor a cero.")).toBeInTheDocument();
+    expect(screen.getByLabelText(/Concepto/i)).toHaveAttribute(
+      "aria-invalid",
+      "true",
+    );
+    expect(screen.getByLabelText(/Monto/i)).toHaveAttribute(
+      "aria-invalid",
+      "true",
+    );
+  });
+
+  it("muestra el error general con opción de reintentar", async () => {
+    const user = userEvent.setup();
+    const onReintentar = vi.fn();
+    renderPanel({
+      error: "fallo de red",
+      onReintentar,
+    });
+
+    expect(screen.getByRole("alert")).toHaveTextContent("fallo de red");
+    await user.click(screen.getByRole("button", { name: /Reintentar/i }));
+    expect(onReintentar).toHaveBeenCalledTimes(1);
   });
 });

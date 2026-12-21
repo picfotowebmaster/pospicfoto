@@ -61,7 +61,11 @@ export function ToastProvider({ children }: { children: ReactNode }) {
   return (
     <ToastContext value={value}>
       {children}
-      <div className="fixed bottom-4 right-4 z-60 flex flex-col-reverse gap-2 pointer-events-none">
+      <div
+        aria-live="polite"
+        aria-label="Notificaciones"
+        className="fixed bottom-4 right-4 z-60 flex flex-col-reverse gap-2 pointer-events-none"
+      >
         {toasts.map((toast) => {
           const bg =
             toast.type === "error"
@@ -73,6 +77,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
           return (
             <div
               key={toast.id}
+              role={toast.type === "error" ? "alert" : "status"}
               className={`pointer-events-auto rounded-xl shadow-lg border-l-4 p-3 w-80 transition-all duration-300 ${
                 toast.entering ? "translate-y-0 opacity-100" : "translate-y-4 opacity-0"
               } ${bg}`}
@@ -82,6 +87,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
                 <button
                   type="button"
                   onClick={() => removeToast(toast.id)}
+                  aria-label="Cerrar notificación"
                   className="text-current opacity-50 hover:opacity-100 cursor-pointer shrink-0 leading-none text-lg"
                 >
                   ×

@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useEffect } from "react";
+import { useSearchParams } from "next/navigation";
 import { useHistorialPedidos } from "@/lib/hooks/useHistorialPedidos";
 import { FiltrosPedidos } from "./FiltrosPedidos";
 import { TablaPedidos } from "./TablaPedidos";
@@ -36,12 +37,20 @@ export function HistorialPedidos() {
   } = useHistorialPedidos();
 
   const [atributosPool, setAtributosPool] = useState<AtributoConValores[]>([]);
+  const searchParams = useSearchParams();
+  const pedidoParam = searchParams.get("pedido");
 
   useEffect(() => {
     fetchAtributosConValores()
       .then((data) => setAtributosPool(data as AtributoConValores[]))
       .catch(() => {});
   }, []);
+
+  useEffect(() => {
+    if (pedidoParam) {
+      actualizarFiltros({ numeroPedido: pedidoParam });
+    }
+  }, [pedidoParam, actualizarFiltros]);
 
   function exportar() {
     if (pedidos.length === 0) return;

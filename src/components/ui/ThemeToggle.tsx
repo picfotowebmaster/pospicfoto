@@ -11,6 +11,7 @@ export function ThemeToggle() {
       onClick={toggle}
       className="text-lg cursor-pointer leading-none select-none px-1"
       title={theme === "dark" ? "Modo claro" : "Modo oscuro"}
+      aria-label={theme === "dark" ? "Cambiar a modo claro" : "Cambiar a modo oscuro"}
     >
       {theme === "dark" ? (
         <i className="fas fa-sun" />

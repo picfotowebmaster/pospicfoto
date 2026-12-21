@@ -1,5 +1,7 @@
 import { supabase } from "../supabase/client";
 import type { Pedido } from "../supabase/types";
+import { fechaNegocio, hoyNegocio } from "@/lib/utils/fechas";
+import { fetchAllPages } from "@/lib/utils/paginado";
 import {
   calcularTiempoPorEtapa,
   calcularSlaPedidos,
@@ -24,26 +26,50 @@ export interface KpisProduccion {
 }
 
 export async function fetchKpisProduccion(dias: number): Promise<KpisProduccion> {
-  const desde = new Date();
-  desde.setDate(desde.getDate() - dias);
-  const startIso = desde.toISOString();
+  const diasSeguros = Math.max(1, dias);
+  try {
+    const { data, error } = await supabase.rpc("kpis_produccion_admin", {
+      p_dias: diasSeguros,
+    });
+    if (!error && data) {
+      return data as KpisProduccion;
+    }
+    if (error) {
+      console.warn(
+        "RPC kpis_produccion_admin no disponible; usando agregación local.",
+        error,
+      );
+    }
+  } catch (error) {
+    console.warn(
+      "RPC kpis_produccion_admin no disponible; usando agregación local.",
+      error,
+    );
+  }
 
-  const [pedidosRes, movRes] = await Promise.all([
-    supabase
-      .from("pedidos")
-      .select("id, fecha_entrega, hora_entrega, requiere_correccion, motivo_correccion")
-      .gte("created_at", startIso),
-    supabase
-      .from("pedido_movimientos")
-      .select("pedido_id, from_area, to_area, operador_id, created_at")
-      .gte("created_at", startIso),
+  const hoy = hoyNegocio();
+  const inicio = new Date(hoy);
+  inicio.setDate(hoy.getDate() - (Math.max(1, dias) - 1));
+  const startIso = `${fechaNegocio(inicio)}T00:00:00-06:00`;
+
+  const [pedidos, movimientos] = await Promise.all([
+    fetchAllPages<Pedido>((from, to) =>
+      supabase
+        .from("pedidos")
+        .select("id, fecha_entrega, hora_entrega, requiere_correccion, motivo_correccion")
+        .gte("created_at", startIso)
+        .order("id", { ascending: true })
+        .range(from, to),
+    ),
+    fetchAllPages<MovimientoKpi>((from, to) =>
+      supabase
+        .from("pedido_movimientos")
+        .select("pedido_id, from_area, to_area, operador_id, created_at")
+        .gte("created_at", startIso)
+        .order("id", { ascending: true })
+        .range(from, to),
+    ),
   ]);
-
-  if (pedidosRes.error) throw pedidosRes.error;
-  if (movRes.error) throw movRes.error;
-
-  const pedidos = (pedidosRes.data ?? []) as Pedido[];
-  const movimientos = (movRes.data ?? []) as MovimientoKpi[];
 
   const conteo: Record<string, number> = {};
   for (const m of movimientos) {

@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useMemo, useState } from "react";
 import { Button } from "@/components/ui/Button";
 import type { Catalogo } from "@/lib/services/catalogo";
 import { CampoAtributo } from "./CampoAtributo";
@@ -105,9 +105,23 @@ export function LineaPedido({
   const [categoriaId, setCategoriaId] = useState(editData?.categoria_id || "");
   const [productoId, setProductoId] = useState(editData?.producto_id || "");
 
-  const productosCategoria =
-    catalogo?.productos.filter((p) => p.categoria_id === categoriaId) ?? [];
-  const producto = catalogo?.productos.find((p) => p.id === productoId) ?? null;
+  const productosPorCategoria = useMemo(() => {
+    const mapa = new Map<string, ProductoConAtributos[]>();
+    for (const p of catalogo?.productos ?? []) {
+      const lista = mapa.get(p.categoria_id) ?? [];
+      lista.push(p);
+      mapa.set(p.categoria_id, lista);
+    }
+    return mapa;
+  }, [catalogo]);
+
+  const productoPorId = useMemo(
+    () => new Map((catalogo?.productos ?? []).map((p) => [p.id, p])),
+    [catalogo],
+  );
+
+  const productosCategoria = productosPorCategoria.get(categoriaId) ?? [];
+  const producto = productoPorId.get(productoId) ?? null;
   const atributosVisibles = producto?.atributos ?? [];
 
   function calcularPrecioConDescuento(
@@ -142,7 +156,7 @@ export function LineaPedido({
 
   function seleccionarProducto(idProd: string) {
     setProductoId(idProd);
-    const p = catalogo?.productos.find((x) => x.id === idProd);
+    const p = productoPorId.get(idProd);
     if (p) {
       setDescripcion(p.nombre);
       setRuta(p.ruta);

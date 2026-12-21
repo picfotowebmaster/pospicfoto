@@ -95,9 +95,26 @@ export async function getPendingPedidos(): Promise<PedidoEnCola[]> {
   return db.getAllFromIndex("pedidosQueue", "syncStatus", "pending");
 }
 
+export async function getFailedPedidos(): Promise<PedidoEnCola[]> {
+  const db = await getDB();
+  return db.getAllFromIndex("pedidosQueue", "syncStatus", "failed");
+}
+
 export async function getAllQueuedPedidos(): Promise<PedidoEnCola[]> {
   const db = await getDB();
   return db.getAll("pedidosQueue");
+}
+
+export async function resetSyncingPedidos(): Promise<number> {
+  const db = await getDB();
+  const todos = (await db.getAll("pedidosQueue")) as PedidoEnCola[];
+  const atorados = todos.filter((pedido) => pedido.syncStatus === "syncing");
+  await Promise.all(
+    atorados.map((pedido) =>
+      db.put("pedidosQueue", { ...pedido, syncStatus: "pending" }),
+    ),
+  );
+  return atorados.length;
 }
 
 export async function updatePedidoSyncStatus(
@@ -106,9 +123,15 @@ export async function updatePedidoSyncStatus(
   errorMessage?: string,
 ): Promise<void> {
   const db = await getDB();
-  const entry = await db.get("pedidosQueue", id);
+  const entry = await db.get("pedidosQueue", id) as PedidoEnCola | undefined;
   if (!entry) return;
-  await db.put("pedidosQueue", { ...entry, syncStatus, errorMessage });
+  const actualizado: PedidoEnCola = { ...entry, syncStatus };
+  if (errorMessage !== undefined) {
+    actualizado.errorMessage = errorMessage;
+  } else {
+    delete actualizado.errorMessage;
+  }
+  await db.put("pedidosQueue", actualizado);
 }
 
 export async function removeSyncedPedido(id: string): Promise<void> {

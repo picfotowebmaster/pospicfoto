@@ -1,6 +1,7 @@
 "use server";
 
 import { createServerClient } from "@supabase/ssr";
+import type { User } from "@supabase/supabase-js";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { cookies } from "next/headers";
 
@@ -86,17 +87,30 @@ export async function listarUsuarios(): Promise<UsuarioRow[]> {
 
   const client = createAdminClient();
 
-  const { data: usersData, error: usersError } =
-    await client.auth.admin.listUsers();
+  const usuarios: User[] = [];
+  const porPagina = 1000;
+  for (let pagina = 1; ; pagina++) {
+    const { data: usersData, error: usersError } =
+      await client.auth.admin.listUsers({ page: pagina, perPage: porPagina });
+    if (usersError) throw new Error(usersError.message);
+    const lote = usersData?.users ?? [];
+    usuarios.push(...lote);
+    if (lote.length < porPagina) break;
+  }
 
-  if (usersError) throw new Error(usersError.message);
-
-  const { data: profiles } = await client.from("profiles").select("*");
-  const { data: marcas } = await client.from("marcas").select("id, nombre");
-  const { data: sucursales } = await client.from("sucursales").select("id, nombre");
-  const { data: entidades } = await client
-    .from("entidades_emisoras")
-    .select("id, nombre_comercial");
+  const [
+    { data: profiles },
+    { data: marcas },
+    { data: sucursales },
+    { data: entidades },
+  ] = await Promise.all([
+    client
+      .from("profiles")
+      .select("id, nombre, rol, marca_id, sucursal_id, entidad_emisora_id"),
+    client.from("marcas").select("id, nombre"),
+    client.from("sucursales").select("id, nombre"),
+    client.from("entidades_emisoras").select("id, nombre_comercial"),
+  ]);
 
   const profileMap = new Map((profiles || []).map((p) => [p.id, p]));
   const marcaMap = new Map((marcas || []).map((m) => [m.id, m.nombre]));
@@ -105,7 +119,7 @@ export async function listarUsuarios(): Promise<UsuarioRow[]> {
     (entidades || []).map((e) => [e.id, e.nombre_comercial]),
   );
 
-  return (usersData?.users || []).map((user) => {
+  return usuarios.map((user) => {
     const profile = profileMap.get(user.id);
     return {
       id: user.id,

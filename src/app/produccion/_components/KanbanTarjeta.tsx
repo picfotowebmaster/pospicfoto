@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useMemo, useRef, useEffect, type DragEvent } from "react";
+import React, { memo, useState, useRef, useEffect, type DragEvent } from "react";
 import { Button } from "@/components/ui/Button";
 import { ConfirmModal } from "@/components/ui/ConfirmModal";
 import { Tooltip } from "@/components/ui/Tooltip";
@@ -49,10 +49,11 @@ interface KanbanTarjetaProps {
   modoSeleccion?: boolean;
   isSelected?: boolean;
   onToggleSeleccion?: (id: string) => void;
-  onClickDetalle?: () => void;
+  onClickDetalle?: (pedido: Pedido) => void;
+  reloj?: number;
 }
 
-export function KanbanTarjeta({
+function KanbanTarjetaBase({
   pedido,
   nextAreas,
   onAvanzarPedido,
@@ -91,10 +92,7 @@ export function KanbanTarjeta({
     .map((l) => `${l.cantidad}x ${l.producto_nombre}`)
     .join(" · ");
 
-  const sla = useMemo(
-    () => getSlaLevel(pedido.fecha_entrega, pedido.hora_entrega),
-    [pedido.fecha_entrega, pedido.hora_entrega],
-  );
+  const sla = getSlaLevel(pedido.fecha_entrega, pedido.hora_entrega);
 
   const slaBadge = SLA_BADGE[sla];
   const esUrgente = pedido.prioridad === "urgente";
@@ -242,16 +240,16 @@ export function KanbanTarjeta({
         role={!modoSeleccion && onClickDetalle ? "button" : undefined}
         tabIndex={!modoSeleccion && onClickDetalle ? 0 : undefined}
         onClick={() => {
-          if (!modoSeleccion && onClickDetalle) onClickDetalle();
+          if (!modoSeleccion && onClickDetalle) onClickDetalle(pedido);
         }}
         onKeyDown={(e) => {
           if (modoSeleccion) return;
           if ((e.key === "Enter" || e.key === " ") && onClickDetalle) {
             e.preventDefault();
-            onClickDetalle();
+            onClickDetalle(pedido);
           }
         }}
-        className={`bg-white dark:bg-gray-800 rounded-lg shadow-sm border border-gray-200 dark:border-gray-700 border-l-4 ${SLA_BORDER[sla]} p-3 space-y-2 transition-all duration-200 hover:shadow-md focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 ${modoSeleccion ? "" : coarsePointer ? "" : "hover:-translate-y-0.5 cursor-pointer active:scale-[0.98]"} ${isSelected ? "ring-2 ring-blue-400 dark:ring-blue-500" : ""}`}
+        className={`kanban-tarjeta bg-white dark:bg-gray-800 rounded-lg shadow-sm border border-gray-200 dark:border-gray-700 border-l-4 ${SLA_BORDER[sla]} p-3 space-y-2 transition-all duration-200 hover:shadow-md focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 ${modoSeleccion ? "" : coarsePointer ? "" : "hover:-translate-y-0.5 cursor-pointer active:scale-[0.98]"} ${isSelected ? "ring-2 ring-blue-400 dark:ring-blue-500" : ""}`}
       >
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-2 min-w-0">
@@ -474,7 +472,7 @@ export function KanbanTarjeta({
                           role="menuitem"
                           onClick={() => {
                             setMenuOpen(false);
-                            onClickDetalle();
+                            onClickDetalle(pedido);
                           }}
                           className="w-full text-left px-3 py-2 hover:bg-gray-100 dark:hover:bg-gray-700 text-gray-700 dark:text-gray-200 cursor-pointer inline-flex items-center gap-2"
                         >
@@ -554,3 +552,5 @@ export function KanbanTarjeta({
     </>
   );
 }
+
+export const KanbanTarjeta = memo(KanbanTarjetaBase);

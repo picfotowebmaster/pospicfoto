@@ -1,5 +1,11 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { queueOrder, syncQueue, getQueueCount } from "./orderQueue";
+import {
+  queueOrder,
+  syncQueue,
+  getQueueCount,
+  listarPedidosFallidos,
+  retryFailedOrders,
+} from "./orderQueue";
 import { crearPedido } from "@/lib/services/pedidos";
 
 vi.mock("@/lib/services/pedidos", () => ({
@@ -9,7 +15,9 @@ vi.mock("@/lib/services/pedidos", () => ({
 vi.mock("./db", () => ({
   enqueuePedido: vi.fn(),
   getPendingPedidos: vi.fn(),
+  getFailedPedidos: vi.fn(),
   getAllQueuedPedidos: vi.fn(),
+  resetSyncingPedidos: vi.fn(),
   updatePedidoSyncStatus: vi.fn(),
   removeSyncedPedido: vi.fn(),
   saveFolioSincronizado: vi.fn(),
@@ -18,7 +26,9 @@ vi.mock("./db", () => ({
 import {
   enqueuePedido,
   getPendingPedidos,
+  getFailedPedidos,
   getAllQueuedPedidos,
+  resetSyncingPedidos,
   updatePedidoSyncStatus,
   removeSyncedPedido,
   saveFolioSincronizado,
@@ -50,6 +60,20 @@ describe("syncQueue", () => {
     vi.mocked(getPendingPedidos).mockResolvedValue([]);
     const result = await syncQueue("cajero-1");
     expect(result).toEqual({ synced: 0, failed: 0, folios: [] });
+  });
+
+  it("recupera pedidos atorados en syncing antes de sincronizar", async () => {
+    vi.mocked(resetSyncingPedidos).mockResolvedValue(1);
+    vi.mocked(getPendingPedidos).mockResolvedValue([
+      { id: "off_1", draft: mockDraft, cajeroId: "vendedor-1", createdAt: Date.now(), syncStatus: "pending" },
+    ]);
+    vi.mocked(crearPedido).mockResolvedValue("PIC-PAL-00003");
+
+    const result = await syncQueue("cajero-1");
+
+    expect(resetSyncingPedidos).toHaveBeenCalledTimes(1);
+    expect(crearPedido).toHaveBeenCalledTimes(1);
+    expect(result.synced).toBe(1);
   });
 
   it("sincroniza pedidos pendientes exitosamente", async () => {
@@ -133,5 +157,51 @@ describe("getQueueCount", () => {
   it("retorna 0 si no hay pedidos en cola", async () => {
     vi.mocked(getAllQueuedPedidos).mockResolvedValue([]);
     expect(await getQueueCount()).toBe(0);
+  });
+});
+
+describe("pedidos fallidos", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it("lista los pedidos fallidos", async () => {
+    const fallido = {
+      id: "off_9",
+      draft: mockDraft,
+      cajeroId: "vendedor-1",
+      createdAt: Date.now(),
+      syncStatus: "failed" as const,
+      errorMessage: "Precio desactualizado",
+    };
+    vi.mocked(getFailedPedidos).mockResolvedValue([fallido]);
+    expect(await listarPedidosFallidos()).toEqual([fallido]);
+  });
+
+  it("reintenta los fallidos pasándolos a pending y sincronizando", async () => {
+    vi.mocked(getFailedPedidos).mockResolvedValue([
+      {
+        id: "off_9",
+        draft: mockDraft,
+        cajeroId: "vendedor-1",
+        createdAt: Date.now(),
+        syncStatus: "failed",
+        errorMessage: "Error",
+      },
+    ]);
+    vi.mocked(getPendingPedidos).mockResolvedValue([]);
+
+    const result = await retryFailedOrders("cajero-1");
+
+    expect(updatePedidoSyncStatus).toHaveBeenCalledWith("off_9", "pending");
+    expect(getPendingPedidos).toHaveBeenCalled();
+    expect(result).toEqual({ synced: 0, failed: 0, folios: [] });
+  });
+
+  it("no sincroniza si no hay fallidos", async () => {
+    vi.mocked(getFailedPedidos).mockResolvedValue([]);
+    const result = await retryFailedOrders("cajero-1");
+    expect(result).toEqual({ synced: 0, failed: 0, folios: [] });
+    expect(getPendingPedidos).not.toHaveBeenCalled();
   });
 });

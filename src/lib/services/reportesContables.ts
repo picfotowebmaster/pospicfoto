@@ -1,5 +1,6 @@
 import { supabase } from "../supabase/client";
 import type { PedidoReporteContable, RangoReporte } from "../utils/reportesContables";
+import { cachedQuery, invalidateQueryCache } from "../utils/queryCache";
 
 const CAMPOS =
   "id, numero_pedido, factura_numero, cliente_nombre, cliente_rfc, cajero_id, sucursal_id, marca_id, fecha_recepcion, estado, subtotal, iva_tasa, iva_monto, subtotal_neto, anticipo, total, metodo_pago, saldo_cobrado, saldo_metodo_pago, saldo_cobrado_en, saldo_cobrado_por, reembolso_estado, reembolso_monto, reembolso_realizado_en, reembolso_realizado_por, factura_folio, factura_uuid, factura_estado, factura_fecha, pagos_pedido(tipo, metodo_pago, monto, cobrado_por, cobrado_en)";
@@ -145,25 +146,49 @@ async function obtenerPedidosPorIds(
   return pedidos;
 }
 
-export async function obtenerPedidosReporte(
+async function obtenerPedidosReporteRpc(
+  rango: RangoReporte,
+  sucursalId?: string | null,
+  marcaId?: string | null,
+): Promise<PedidoReporteContable[] | null> {
+  try {
+    const respuesta = (await supabase.rpc("reporte_contable_pedidos", {
+      p_desde: rango.desde,
+      p_hasta: rango.hasta,
+      p_sucursal_id: sucursalId ?? null,
+      p_marca_id: marcaId ?? null,
+    })) as { data?: unknown; error?: { message?: string } } | undefined;
+
+    if (respuesta && !respuesta.error && Array.isArray(respuesta.data)) {
+      return respuesta.data as PedidoReporteContable[];
+    }
+    if (respuesta?.error) {
+      console.warn(
+        "RPC reporte_contable_pedidos no disponible; usando consulta paginada.",
+        respuesta.error,
+      );
+    }
+  } catch (error) {
+    console.warn(
+      "RPC reporte_contable_pedidos no disponible; usando consulta paginada.",
+      error,
+    );
+  }
+  return null;
+}
+
+async function cargarPedidosReporteDirecto(
   rango: RangoReporte,
   sucursalId?: string | null,
   marcaId?: string | null,
 ): Promise<PedidoReporteContable[]> {
-  const pedidos = await obtenerPedidosPorActividad(
-    rango,
-    sucursalId,
-    marcaId,
-  );
-
-  // Incluye pedidos con anticipos cobrados en el rango aunque su fecha de
-  // recepción quede fuera (p. ej. venta anterior con anticipo registrado
-  // después). El filtro principal solo cubre recepción, saldo y reembolsos.
-  const idsConPagos = await obtenerIdsConPagosEnRango(
-    rango,
-    sucursalId,
-    marcaId,
-  );
+  const [pedidos, idsConPagos] = await Promise.all([
+    obtenerPedidosPorActividad(rango, sucursalId, marcaId),
+    // Incluye pedidos con anticipos cobrados en el rango aunque su fecha de
+    // recepción quede fuera (p. ej. venta anterior con anticipo registrado
+    // después). El filtro principal solo cubre recepción, saldo y reembolsos.
+    obtenerIdsConPagosEnRango(rango, sucursalId, marcaId),
+  ]);
 
   const incluidos = new Set(pedidos.map((pedido) => pedido.id));
   const faltantes = idsConPagos.filter((id) => !incluidos.has(id));
@@ -178,6 +203,27 @@ export async function obtenerPedidosReporte(
   }
 
   return pedidos;
+}
+
+export function invalidarCacheReporteContable() {
+  invalidateQueryCache("reportesContables:");
+}
+
+export async function obtenerPedidosReporte(
+  rango: RangoReporte,
+  sucursalId?: string | null,
+  marcaId?: string | null,
+): Promise<PedidoReporteContable[]> {
+  const clave = `reportesContables:pedidos:${rango.desde}|${rango.hasta}|${sucursalId ?? ""}|${marcaId ?? ""}`;
+  return cachedQuery(
+    clave,
+    async () => {
+      const rpc = await obtenerPedidosReporteRpc(rango, sucursalId, marcaId);
+      if (rpc) return rpc;
+      return cargarPedidosReporteDirecto(rango, sucursalId, marcaId);
+    },
+    30_000,
+  );
 }
 
 export interface ReembolsoPendienteRow {

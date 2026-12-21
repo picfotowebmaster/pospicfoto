@@ -1,7 +1,9 @@
 import {
   enqueuePedido,
   getPendingPedidos,
+  getFailedPedidos,
   getAllQueuedPedidos,
+  resetSyncingPedidos,
   updatePedidoSyncStatus,
   removeSyncedPedido,
   saveFolioSincronizado,
@@ -37,6 +39,9 @@ export async function syncQueue(
   const folios: SincronizadoFolio[] = [];
 
   try {
+    // Si una sincronización anterior se interrumpió (cierre de la app,
+    // recarga), los pedidos quedaron en "syncing" y nunca se reintentarían.
+    await resetSyncingPedidos();
     const pending = await getPendingPedidos();
     for (const item of pending) {
       try {
@@ -70,4 +75,19 @@ export async function getQueueCount(): Promise<number> {
   // seguir visible para revisión, no desaparecer del contador.
   const queued = await getAllQueuedPedidos();
   return queued.length;
+}
+
+export async function listarPedidosFallidos() {
+  return getFailedPedidos();
+}
+
+export async function retryFailedOrders(cajeroId: string) {
+  const failed = await getFailedPedidos();
+  for (const item of failed) {
+    await updatePedidoSyncStatus(item.id, "pending");
+  }
+  if (failed.length === 0) {
+    return { synced: 0, failed: 0, folios: [] };
+  }
+  return syncQueue(cajeroId);
 }

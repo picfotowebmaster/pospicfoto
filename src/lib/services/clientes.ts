@@ -4,6 +4,7 @@ import {
   getCatalogo,
   saveCatalogo,
 } from "../offline/db";
+import { cachedQuery, invalidateQueryCache } from "../utils/queryCache";
 
 const CACHE_KEY = "clientesCache:v1";
 const MAX_CACHE = 500;
@@ -175,20 +176,26 @@ export async function buscarClientes(
     return buscarClientesLocal(t);
   }
 
-  const { data, error } = await supabase.rpc("buscar_clientes", {
-    p_q: t,
-    p_limit: 8,
-  });
+  return cachedQuery(
+    `clientes:${t.toLowerCase()}`,
+    async () => {
+      const { data, error } = await supabase.rpc("buscar_clientes", {
+        p_q: t,
+        p_limit: 8,
+      });
 
-  if (error) {
-    return buscarClientesLocal(t);
-  }
+      if (error) {
+        return buscarClientesLocal(t);
+      }
 
-  const resultados = ((data ?? []) as Record<string, unknown>[]).map(
-    filaACliente,
+      const resultados = ((data ?? []) as Record<string, unknown>[]).map(
+        filaACliente,
+      );
+      void guardarClientesEnCache(resultados);
+      return resultados;
+    },
+    30_000,
   );
-  void guardarClientesEnCache(resultados);
-  return resultados;
 }
 
 export async function guardarCliente(datos: {
@@ -198,6 +205,7 @@ export async function guardarCliente(datos: {
   pedidoId?: string | null;
   total?: number;
 }): Promise<void> {
+  invalidateQueryCache("clientes:");
   const { data, error } = await supabase.rpc("guardar_cliente", {
     p_nombre: datos.nombre,
     p_telefono: datos.telefono || null,

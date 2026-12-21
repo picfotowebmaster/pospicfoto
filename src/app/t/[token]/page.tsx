@@ -127,24 +127,27 @@ export default async function TicketPublicoPage({
     }
   }
 
-  pedidos = await resolverNombresVendedor(pedidos, async (ids) => {
-    const { data } = await admin
-      .from("profiles")
-      .select("id, nombre")
-      .in("id", ids);
-    return (data ?? []) as PerfilVendedor[];
-  });
+  const emisorPromise = pedido.entidad_emisora_id
+    ? admin
+        .from("entidades_emisoras")
+        .select("*")
+        .eq("id", pedido.entidad_emisora_id)
+        .maybeSingle()
+    : Promise.resolve({ data: null });
 
-  let emisor: EntidadEmisora | null = null;
-  if (pedido.entidad_emisora_id) {
-    const { data } = await admin
-      .from("entidades_emisoras")
-      .select("*")
-      .eq("id", pedido.entidad_emisora_id)
-      .maybeSingle();
+  const [pedidosConNombres, emisorRes] = await Promise.all([
+    resolverNombresVendedor(pedidos, async (ids) => {
+      const { data } = await admin
+        .from("profiles")
+        .select("id, nombre")
+        .in("id", ids);
+      return (data ?? []) as PerfilVendedor[];
+    }),
+    emisorPromise,
+  ]);
 
-    emisor = (data as EntidadEmisora) ?? null;
-  }
+  pedidos = pedidosConNombres;
+  const emisor = (emisorRes.data as EntidadEmisora | null) ?? null;
 
   const pdfUrl = pedido.factura_pdf_url;
   const xmlUrl = pedido.factura_xml_url;

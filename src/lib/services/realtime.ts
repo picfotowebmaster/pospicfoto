@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 import { supabase } from "@/lib/supabase/client";
 
 export type RealtimePayload = {
@@ -13,18 +13,24 @@ export function useRealtime(
   event: "INSERT" | "UPDATE" | "DELETE" | "*",
   callback: (payload: RealtimePayload) => void,
 ) {
+  const callbackRef = useRef(callback);
+
+  useEffect(() => {
+    callbackRef.current = callback;
+  }, [callback]);
+
   useEffect(() => {
     const subscription = supabase
       .channel(channel)
       .on(
         "postgres_changes" as never,
         { event, schema: "public", table },
-        callback as never,
+        ((payload: RealtimePayload) => callbackRef.current(payload)) as never,
       )
       .subscribe();
 
     return () => {
       subscription.unsubscribe();
     };
-  }, [channel, table, event, callback]);
+  }, [channel, table, event]);
 }

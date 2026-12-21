@@ -12,7 +12,11 @@ interface TablaLineasProps {
   onEliminar: (id: string) => void;
 }
 
-export function TablaLineas({ lineas, onEditar, onEliminar }: TablaLineasProps) {
+export const TablaLineas = React.memo(function TablaLineas({
+  lineas,
+  onEditar,
+  onEliminar,
+}: TablaLineasProps) {
   if (lineas.length === 0) {
     return (
       <div className="text-center text-gray-400 dark:text-gray-500 text-sm py-8">
@@ -89,4 +93,4 @@ export function TablaLineas({ lineas, onEditar, onEliminar }: TablaLineasProps) 
       </table>
     </div>
   );
-}
+});

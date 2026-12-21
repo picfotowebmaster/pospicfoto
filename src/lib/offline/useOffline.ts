@@ -20,19 +20,32 @@ function setOnline(value: boolean) {
   }
 }
 
+let windowListenersAttached = false;
+
+function onOnline() {
+  setOnline(true);
+}
+
+function onOffline() {
+  setOnline(false);
+}
+
 function subscribe(callback: () => void) {
   listeners.add(callback);
 
-  const onOnline = () => setOnline(true);
-  const onOffline = () => setOnline(false);
-
-  window.addEventListener("online", onOnline);
-  window.addEventListener("offline", onOffline);
+  if (!windowListenersAttached && typeof window !== "undefined") {
+    window.addEventListener("online", onOnline);
+    window.addEventListener("offline", onOffline);
+    windowListenersAttached = true;
+  }
 
   return () => {
     listeners.delete(callback);
-    window.removeEventListener("online", onOnline);
-    window.removeEventListener("offline", onOffline);
+    if (listeners.size === 0 && windowListenersAttached) {
+      window.removeEventListener("online", onOnline);
+      window.removeEventListener("offline", onOffline);
+      windowListenersAttached = false;
+    }
   };
 }
 

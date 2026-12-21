@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useCallback, useRef } from "react";
+import React, { useState, useCallback, useMemo, useRef } from "react";
 import { KanbanColumna } from "./KanbanColumna";
 import { KanbanSkeleton } from "@/components/ui/Skeleton";
 import type { Pedido, PrioridadPedido } from "@/lib/supabase/types";
@@ -31,6 +31,7 @@ interface KanbanBoardProps {
   usuarioId?: string | null;
   onCambiarPrioridad?: (pedidoId: string, prioridad: PrioridadPedido) => Promise<void>;
   onAsignar?: (pedidoId: string, usuarioId: string | null) => Promise<void>;
+  reloj?: number;
 }
 
 export function KanbanBoard({
@@ -53,6 +54,7 @@ export function KanbanBoard({
   usuarioId,
   onCambiarPrioridad,
   onAsignar,
+  reloj,
 }: KanbanBoardProps) {
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [modoSeleccion, setModoSeleccion] = useState(false);
@@ -68,7 +70,12 @@ export function KanbanBoard({
     });
   }, []);
 
-  const areasFiltradas = areas.filter((a) => a.id !== "entregado");
+  const areasFiltradas = useMemo(
+    () => areas.filter((a) => a.id !== "entregado"),
+    [areas],
+  );
+
+  const activarSeleccion = useCallback(() => setModoSeleccion(true), []);
 
   const scrollToColumn = useCallback((areaId: string) => {
     const el = columnRefs.current.get(areaId);
@@ -92,8 +99,8 @@ export function KanbanBoard({
     );
   }
 
-  const todosLosPedidosIds = areasFiltradas.flatMap((a) => (columnas[a.id] || []).map((p) => p.id));
-  const totalPedidos = todosLosPedidosIds.length;
+  const todosLosPedidos = areasFiltradas.flatMap((a) => columnas[a.id] || []);
+  const totalPedidos = todosLosPedidos.length;
 
   if (!hayFiltrosActivos && totalPedidos === 0) {
     return (
@@ -104,10 +111,9 @@ export function KanbanBoard({
     );
   }
 
+  const pedidosPorId = new Map(todosLosPedidos.map((p) => [p.id, p]));
   const selectedAvanciables = [...selectedIds].filter((id) => {
-    const pedido = areasFiltradas
-      .flatMap((a) => columnas[a.id] || [])
-      .find((p) => p.id === id);
+    const pedido = pedidosPorId.get(id);
     if (!pedido) return false;
     const next = getNextForPedido(pedido);
     return next.length === 1 && !next[0].multiple;
@@ -200,13 +206,14 @@ export function KanbanBoard({
             modoSeleccion={modoSeleccion}
             selectedIds={selectedIds}
             onToggleSeleccion={onBulkAvanzar ? toggleSeleccion : undefined}
-            onActivarSeleccion={onBulkAvanzar ? () => setModoSeleccion(true) : undefined}
+            onActivarSeleccion={onBulkAvanzar ? activarSeleccion : undefined}
             isCollapsed={collapsedColumns?.has(area.id)}
             onToggleCollapse={onToggleColumnCollapse ? () => onToggleColumnCollapse(area.id) : undefined}
             wipLimit={wipLimits?.[area.id]}
             onClickDetalle={onClickDetalle}
             columnRef={(el) => { columnRefs.current.set(area.id, el); }}
             onDropInvalido={onDropInvalido}
+            reloj={reloj}
           />
         ))}
       </div>

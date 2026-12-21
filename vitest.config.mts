@@ -1,5 +1,5 @@
 import { defineConfig } from "vitest/config";
-import path from "path";
+import { fileURLToPath } from "node:url";
 
 export default defineConfig({
   test: {
@@ -18,13 +18,13 @@ export default defineConfig({
         "src/app/**",
         "src/components/ui/Autocompletar.tsx",
         "src/components/ui/TicketTemplate.tsx",
-        "src/middleware.ts",
+        "src/proxy.ts",
       ],
     },
   },
   resolve: {
     alias: {
-      "@": path.resolve(__dirname, "./src"),
+      "@": fileURLToPath(new URL("./src", import.meta.url)),
     },
   },
 });

@@ -11,6 +11,7 @@ import { useReportesContables } from "@/lib/hooks/useReportesContables";
 import { descargarCSV } from "@/lib/utils/csv";
 import { etiquetaVendedor } from "@/lib/services/vendedores";
 import { METODOS_PAGO, NOMBRE_EMPRESA } from "@/lib/utils/constantes";
+import { esAdminRol } from "@/lib/utils/roles";
 import {
   ETIQUETAS_PERIODO,
   type PeriodoKey,
@@ -663,6 +664,18 @@ export function ReportesContables({
                     )}
                   </div>
 
+                  <ReembolsosPendientesPanel
+                    reembolsos={reembolsosPendientes}
+                    total={totalReembolsosPendientes}
+                    cargando={reembolsosCargando}
+                    error={errorReembolsos}
+                    onReintentar={recargar}
+                    mostrarContexto={
+                      puedeVerTodo && (!sucursalEfectiva || !marcaEfectiva)
+                    }
+                    puedeVerPedido={esAdminRol(rol)}
+                  />
+
                   {metodoAplicaEfectivo && filtrosEfectivoActivos && (
                     <div className="bg-gray-50 dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-xl p-3 text-xs text-gray-600 dark:text-gray-400">
                       El efectivo es por sucursal y no se filtra por marca ni
@@ -949,15 +962,10 @@ export function ReportesContables({
                     puedeAnular={puedeAnularGasto}
                     sucursalFijaId={sucursalEfectiva}
                     sucursales={sucursales}
+                    rango={rango}
+                    onReintentar={recargar}
                     onCrear={crearGasto}
                     onAnular={anularGasto}
-                  />
-
-                  <ReembolsosPendientesPanel
-                    reembolsos={reembolsosPendientes}
-                    total={totalReembolsosPendientes}
-                    cargando={reembolsosCargando}
-                    error={errorReembolsos}
                   />
 
                   <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">

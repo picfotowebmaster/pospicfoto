@@ -5,22 +5,26 @@ import {
   isCatalogStale,
   loadCatalog,
   refreshCatalog,
+  fusionarDeltaCatalogo,
 } from "./catalogSync";
 import { supabase } from "@/lib/supabase/client";
-import { fetchAtributosConValores } from "@/lib/services/atributos";
-import { fetchCatalogo } from "@/lib/services/catalogo";
+import { fetchCatalogoConAtributos } from "@/lib/services/catalogo";
 
-vi.mock("@/lib/services/atributos", () => ({
-  fetchAtributosConValores: vi.fn().mockResolvedValue([{ id: "a1", nombre: "Material", valores: [] }]),
-}));
-
-vi.mock("@/lib/services/catalogo", () => ({
-  fetchCatalogo: vi.fn().mockResolvedValue({
-    categorias: [],
-    productos: [],
-    descuentos: [],
-  }),
-}));
+vi.mock("@/lib/services/catalogo", async (importOriginal) => {
+  const actual =
+    await importOriginal<typeof import("@/lib/services/catalogo")>();
+  return {
+    ...actual,
+    fetchCatalogoConAtributos: vi.fn().mockResolvedValue({
+      catalogo: {
+        categorias: [],
+        productos: [],
+        descuentos: [],
+      },
+      atributos: [{ id: "a1", nombre: "Material", valores: [] }],
+    }),
+  };
+});
 
 vi.mock("./db", () => ({
   saveCatalogo: vi.fn(),
@@ -116,7 +120,7 @@ describe("syncCatalogFromServer", () => {
 
   it("no guarda la versión si el catálogo no se pudo descargar", async () => {
     mockFromOk();
-    vi.mocked(fetchCatalogo).mockRejectedValueOnce(new Error("sin red"));
+    vi.mocked(fetchCatalogoConAtributos).mockRejectedValueOnce(new Error("sin red"));
 
     await syncCatalogFromServer();
 
@@ -134,7 +138,10 @@ describe("syncCatalogFromServer", () => {
 
   it("no sella la versión si el catálogo llega sin precios", async () => {
     mockFromOk();
-    vi.mocked(fetchCatalogo).mockResolvedValueOnce(catalogoSinPrecios as never);
+    vi.mocked(fetchCatalogoConAtributos).mockResolvedValueOnce({
+      catalogo: catalogoSinPrecios,
+      atributos: [{ id: "a1", nombre: "Material", valores: [] }],
+    } as never);
 
     await syncCatalogFromServer();
 
@@ -249,8 +256,109 @@ describe("loadCatalog", () => {
 
     await loadCatalog(true);
 
-    expect(fetchCatalogo).toHaveBeenCalled();
+    expect(fetchCatalogoConAtributos).toHaveBeenCalled();
     expect(saveCatalogo).toHaveBeenCalledWith("catalogoVersion:v2", 1);
+  });
+});
+
+describe("catálogo incremental", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockCache(null);
+    mockFromOk();
+  });
+
+  it("aplica un delta sin descargar el catálogo completo", async () => {
+    const rawVacio = {
+      categorias: [],
+      productos: [],
+      producto_atributos: [],
+      atributos: [],
+      atributo_valores: [],
+      producto_precios: [],
+      producto_atributo_valores: [],
+      descuentos: [],
+    };
+
+    vi.mocked(getCatalogo).mockImplementation(((key: string) => {
+      if (key === "catalogoRaw:v1") return Promise.resolve(rawVacio);
+      if (key === "catalogoWatermark:v1") {
+        return Promise.resolve("2026-01-01T00:00:00Z");
+      }
+      return Promise.resolve(null);
+    }) as never);
+
+    vi.mocked(supabase.rpc).mockImplementation(((fn: string) => {
+      if (fn === "catalogo_version_actual") {
+        return Promise.resolve({ data: 2, error: null });
+      }
+      if (fn === "catalogo_delta") {
+        return Promise.resolve({
+          data: {
+            watermark: "2026-01-02T00:00:00Z",
+            cambios: {
+              categorias: [
+                { id: "c1", nombre: "Nueva", orden: 0, activo: true },
+              ],
+            },
+            eliminados: {},
+          },
+          error: null,
+        });
+      }
+      return Promise.resolve({ data: null, error: null });
+    }) as never);
+
+    await syncCatalogFromServer(2);
+
+    expect(fetchCatalogoConAtributos).not.toHaveBeenCalled();
+    expect(saveCatalogo).toHaveBeenCalledWith(
+      "catalogoRaw:v1",
+      expect.objectContaining({
+        categorias: [expect.objectContaining({ id: "c1" })],
+      }),
+    );
+    expect(saveCatalogo).toHaveBeenCalledWith(
+      "catalogoProductos:v4",
+      expect.objectContaining({
+        categorias: [expect.objectContaining({ id: "c1" })],
+      }),
+    );
+    expect(saveCatalogo).toHaveBeenCalledWith(
+      "catalogoWatermark:v1",
+      "2026-01-02T00:00:00Z",
+    );
+    expect(saveCatalogo).toHaveBeenCalledWith("catalogoVersion:v2", 2);
+  });
+
+  it("elimina tombstones y filas hijas huérfanas", () => {
+    const raw = {
+      categorias: [],
+      productos: [
+        { id: "p1", categoria_id: "c1", nombre: "Prod", ruta: "R1", orden: 0, activo: true },
+      ],
+      producto_atributos: [
+        { id: "pa1", producto_id: "p1", atributo_id: "a1", orden: 0, requerido: false, afecta_precio: false },
+      ],
+      atributos: [{ id: "a1", nombre: "Attr", activo: true }],
+      atributo_valores: [{ id: "v1", atributo_id: "a1", valor: "X" }],
+      producto_precios: [
+        { id: "pr1", producto_id: "p1", valores_ids: [], precio: 10, activo: true },
+      ],
+      producto_atributo_valores: [
+        { id: "pv1", producto_atributo_id: "pa1", valor_id: "v1", orden: 0 },
+      ],
+      descuentos: [],
+    };
+
+    const merged = fusionarDeltaCatalogo(raw as never, {
+      eliminados: { productos: ["p1"] },
+    });
+
+    expect(merged.productos).toEqual([]);
+    expect(merged.producto_atributos).toEqual([]);
+    expect(merged.producto_precios).toEqual([]);
+    expect(merged.producto_atributo_valores).toEqual([]);
   });
 });
 
@@ -290,7 +398,6 @@ describe("refreshCatalog", () => {
       productos: [],
       descuentos: [],
     });
-    expect(fetchAtributosConValores).not.toHaveBeenCalled();
-    expect(fetchCatalogo).not.toHaveBeenCalled();
+    expect(fetchCatalogoConAtributos).not.toHaveBeenCalled();
   });
 });

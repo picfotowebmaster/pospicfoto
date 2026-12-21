@@ -1,6 +1,10 @@
 import { saveCatalogo, getCatalogo, hasCatalogo, catalogoStaleMs } from "./db";
-import { fetchAtributosConValores } from "@/lib/services/atributos";
-import { fetchCatalogo, type Catalogo } from "@/lib/services/catalogo";
+import {
+  construirCatalogo,
+  fetchCatalogoConAtributos,
+  type Catalogo,
+  type CatalogoRaw,
+} from "@/lib/services/catalogo";
 import { sincronizarClientesCache } from "@/lib/services/clientes";
 import { supabase } from "@/lib/supabase/client";
 import type { Atributo, AtributoValor } from "@/lib/supabase/types";
@@ -16,8 +20,93 @@ const CATALOG_KEYS = {
   SUCURSALES: "sucursales",
   ENTIDADES: "entidadesEmisoras",
   CATALOGO: "catalogoProductos:v4",
+  RAW: "catalogoRaw:v1",
+  WATERMARK: "catalogoWatermark:v1",
   VERSION: "catalogoVersion:v2",
 } as const;
+
+const TABLAS_CATALOGO = [
+  "categorias",
+  "productos",
+  "producto_atributos",
+  "producto_atributo_valores",
+  "atributos",
+  "atributo_valores",
+  "producto_precios",
+  "descuentos",
+] as const;
+
+type TablaCatalogo = (typeof TABLAS_CATALOGO)[number];
+
+interface CatalogoDelta {
+  watermark?: string;
+  cambios?: Partial<Record<TablaCatalogo, Record<string, unknown>[]>>;
+  eliminados?: Partial<Record<TablaCatalogo, string[]>>;
+}
+
+export function fusionarDeltaCatalogo(
+  raw: CatalogoRaw,
+  delta: CatalogoDelta,
+): CatalogoRaw {
+  const resultado: CatalogoRaw = { ...raw };
+  const mapas = resultado as unknown as Record<
+    TablaCatalogo,
+    { id: string }[]
+  >;
+
+  for (const tabla of TABLAS_CATALOGO) {
+    const actuales = [...(mapas[tabla] ?? [])];
+    const mapa = new Map(actuales.map((fila) => [fila.id, fila]));
+    const cambios = delta.cambios?.[tabla];
+    if (Array.isArray(cambios)) {
+      for (const fila of cambios) {
+        const id = (fila as { id?: string }).id;
+        if (!id) continue;
+        const existente = mapa.get(id);
+        mapa.set(
+          id,
+          (existente ? { ...existente, ...fila } : fila) as { id: string },
+        );
+      }
+    }
+    const eliminados = delta.eliminados?.[tabla];
+    if (Array.isArray(eliminados) && eliminados.length > 0) {
+      const set = new Set(eliminados);
+      for (const id of set) mapa.delete(id);
+    }
+    mapas[tabla] = [...mapa.values()];
+  }
+
+  const productosVigentes = new Set(resultado.productos.map((p) => p.id));
+  resultado.producto_atributos = resultado.producto_atributos.filter((m) =>
+    productosVigentes.has(m.producto_id),
+  );
+  resultado.producto_precios = resultado.producto_precios.filter((p) =>
+    productosVigentes.has(p.producto_id),
+  );
+
+  const productoAtributosVigentes = new Set(
+    resultado.producto_atributos.map((m) => m.id),
+  );
+  resultado.producto_atributo_valores =
+    resultado.producto_atributo_valores.filter((v) =>
+      productoAtributosVigentes.has(v.producto_atributo_id),
+    );
+
+  const atributosVigentes = new Set(resultado.atributos.map((a) => a.id));
+  resultado.atributo_valores = resultado.atributo_valores.filter((v) =>
+    atributosVigentes.has(v.atributo_id),
+  );
+  const valoresVigentes = new Set(
+    resultado.atributo_valores.map((v) => v.id),
+  );
+  resultado.producto_atributo_valores =
+    resultado.producto_atributo_valores.filter((v) =>
+      valoresVigentes.has(v.valor_id),
+    );
+
+  return resultado;
+}
 
 const STALE_THRESHOLD_MS = 15 * 60 * 1000;
 const REINTENTO_PRECIOS_VACIOS_MS = 60 * 1000;
@@ -66,6 +155,62 @@ async function guardarVersionCatalogo(version: number | null): Promise<void> {
   }
 }
 
+async function fetchWatermark(): Promise<string | null> {
+  try {
+    const { data, error } = await supabase.rpc("catalogo_watermark_actual");
+    if (error) return null;
+    return typeof data === "string" && data.length > 0 ? data : null;
+  } catch {
+    return null;
+  }
+}
+
+async function intentarSincronizacionIncremental(): Promise<RefreshCatalogResult | null> {
+  const [raw, watermark] = await Promise.all([
+    getCatalogo<CatalogoRaw>(CATALOG_KEYS.RAW),
+    getCatalogo<string>(CATALOG_KEYS.WATERMARK),
+  ]);
+
+  if (!raw || typeof watermark !== "string" || watermark.length === 0) {
+    return null;
+  }
+
+  try {
+    const { data, error } = await supabase.rpc("catalogo_delta", {
+      p_desde: watermark,
+    });
+    if (error || !data || typeof data !== "object") return null;
+
+    const delta = data as CatalogoDelta;
+    const actualizado = fusionarDeltaCatalogo(raw, delta);
+    const built = construirCatalogo(actualizado);
+    if (catalogoPreciosSospechosos(built.catalogo)) return null;
+
+    await saveCatalogo(CATALOG_KEYS.RAW, actualizado);
+    await saveCatalogo(CATALOG_KEYS.ATRIBUTOS, built.atributos);
+    await saveCatalogo(CATALOG_KEYS.CATALOGO, built.catalogo);
+    if (typeof delta.watermark === "string" && delta.watermark.length > 0) {
+      await saveCatalogo(CATALOG_KEYS.WATERMARK, delta.watermark);
+    }
+    return built;
+  } catch {
+    return null;
+  }
+}
+
+async function descargarCatalogoCompleto(): Promise<RefreshCatalogResult> {
+  const watermarkPromise = fetchWatermark();
+  const { atributos, catalogo, raw } = await fetchCatalogoConAtributos();
+  const watermark = await watermarkPromise;
+
+  if (raw) {
+    await saveCatalogo(CATALOG_KEYS.RAW, raw);
+    if (watermark) await saveCatalogo(CATALOG_KEYS.WATERMARK, watermark);
+  }
+
+  return { atributos, catalogo };
+}
+
 async function necesitaSincronizarCatalogo(): Promise<{
   necesita: boolean;
   version: number | null;
@@ -104,20 +249,20 @@ export async function syncCatalogFromServer(
     let catalogoOk = false;
 
     try {
-      const atributos = await fetchAtributosConValores();
-      await saveCatalogo(CATALOG_KEYS.ATRIBUTOS, atributos);
-      atributosOk = true;
+      const incremental = await intentarSincronizacionIncremental();
+      if (incremental) {
+        atributosOk = true;
+        catalogoOk = true;
+      } else {
+        const { atributos, catalogo } = await descargarCatalogoCompleto();
+        await saveCatalogo(CATALOG_KEYS.ATRIBUTOS, atributos);
+        atributosOk = true;
+        await saveCatalogo(CATALOG_KEYS.CATALOGO, catalogo);
+        // No sellamos la versión si el catálogo llegó sin precios.
+        catalogoOk = !catalogoPreciosSospechosos(catalogo);
+      }
     } catch {
       // silencioso si falla la red
-    }
-
-    try {
-      const catalogo = await fetchCatalogo();
-      await saveCatalogo(CATALOG_KEYS.CATALOGO, catalogo);
-      // No sellamos la versión si el catálogo llegó sin precios.
-      catalogoOk = !catalogoPreciosSospechosos(catalogo);
-    } catch {
-      // silencioso
     }
 
     try {
@@ -218,6 +363,7 @@ export async function refreshCatalog(
 
   refreshEnCurso = (async () => {
     let versionAntes: number | null;
+    let intentarIncremental = false;
 
     if (!force) {
       const { necesita, version } = await necesitaSincronizarCatalogo();
@@ -240,14 +386,21 @@ export async function refreshCatalog(
           };
         }
       }
+      intentarIncremental = true;
     } else {
       versionAntes = await fetchCatalogVersion();
     }
 
-    const [atributos, catalogo] = await Promise.all([
-      fetchAtributosConValores(),
-      fetchCatalogo(),
-    ]);
+    if (intentarIncremental) {
+      const incremental = await intentarSincronizacionIncremental();
+      if (incremental) {
+        await sincronizarClientesCache().catch(() => {});
+        await guardarVersionCatalogo(versionAntes);
+        return incremental;
+      }
+    }
+
+    const { atributos, catalogo } = await descargarCatalogoCompleto();
     await saveCatalogo(CATALOG_KEYS.ATRIBUTOS, atributos);
     await saveCatalogo(CATALOG_KEYS.CATALOGO, catalogo);
     await sincronizarClientesCache().catch(() => {});

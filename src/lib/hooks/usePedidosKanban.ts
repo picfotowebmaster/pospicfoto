@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, useCallback, useRef } from "react";
+import { useState, useEffect, useCallback, useMemo, useRef } from "react";
 import { useRealtime } from "@/lib/services/realtime";
 import {
   fetchPedidosByArea,
@@ -24,6 +24,7 @@ import { elapsedFromTime, getAgingLevel, type SlaLevel } from "@/lib/utils/pedid
 import type { Pedido, AreaProduccion, WorkflowRoute, PrioridadPedido, MetodoPago } from "@/lib/supabase/types";
 
 const AREAS_ACTIVAS: AreaProduccion[] = [...AREAS_PRODUCCION_VISIBLES] as AreaProduccion[];
+const SIN_DESTINOS: NextAreaInfo[] = [];
 
 interface NextAreaInfo {
   destination: string;
@@ -36,7 +37,7 @@ export function usePedidosKanban(areaFiltro?: string, onNuevoPedido?: (pedido: P
   const [cargando, setCargando] = useState(true);
   const [routesCache, setRoutesCache] = useState<WorkflowRoute[]>([]);
   const [tiemposEnColumna, setTiemposEnColumna] = useState<Record<string, string>>({});
-  const [, setTick] = useState(0);
+  const [reloj, setTick] = useState(0);
 
   const onNuevoPedidoRef = useRef(onNuevoPedido);
   const pedidosRef = useRef<Pedido[]>([]);
@@ -161,31 +162,45 @@ export function usePedidosKanban(areaFiltro?: string, onNuevoPedido?: (pedido: P
     }
   });
 
-  const columnasCompletas = pedidos.reduce(
-    (acc, pedido) => {
-      const area = pedido.area_actual;
-      if (!acc[area]) acc[area] = [];
-      acc[area].push(pedido);
-      return acc;
-    },
-    {} as Record<string, Pedido[]>,
+  const columnasCompletas = useMemo(
+    () =>
+      pedidos.reduce(
+        (acc, pedido) => {
+          const area = pedido.area_actual;
+          if (!acc[area]) acc[area] = [];
+          acc[area].push(pedido);
+          return acc;
+        },
+        {} as Record<string, Pedido[]>,
+      ),
+    [pedidos],
   );
 
-  const columnas = areaFiltro
-    ? { [areaFiltro]: columnasCompletas[areaFiltro] || [] }
-    : columnasCompletas;
+  const columnas = useMemo(
+    () =>
+      areaFiltro
+        ? { [areaFiltro]: columnasCompletas[areaFiltro] || [] }
+        : columnasCompletas,
+    [areaFiltro, columnasCompletas],
+  );
+
+  const rutasPorClave = useMemo(() => {
+    const mapa = new Map<string, NextAreaInfo[]>();
+    for (const r of routesCache) {
+      const clave = `${r.from_area}:${r.ruta}`;
+      const lista = mapa.get(clave) ?? [];
+      lista.push({ destination: r.to_area, multiple: r.multiple });
+      mapa.set(clave, lista);
+    }
+    return mapa;
+  }, [routesCache]);
 
   const getNextForPedido = useCallback(
     (pedido: Pedido): NextAreaInfo[] => {
-      if (!pedido.ruta) return [];
-      return routesCache.reduce<NextAreaInfo[]>((acc, r) => {
-        if (r.from_area === pedido.area_actual && r.ruta === pedido.ruta) {
-          acc.push({ destination: r.to_area, multiple: r.multiple });
-        }
-        return acc;
-      }, []);
+      if (!pedido.ruta) return SIN_DESTINOS;
+      return rutasPorClave.get(`${pedido.area_actual}:${pedido.ruta}`) ?? SIN_DESTINOS;
     },
-    [routesCache],
+    [rutasPorClave],
   );
 
   const avanzarPedido = useCallback(
@@ -392,6 +407,7 @@ export function usePedidosKanban(areaFiltro?: string, onNuevoPedido?: (pedido: P
     columnas,
     pedidos,
     cargando,
+    reloj,
     getNextForPedido,
     avanzarPedido,
     cancelarPedido,

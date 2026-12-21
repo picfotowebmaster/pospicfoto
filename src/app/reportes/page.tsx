@@ -33,25 +33,27 @@ export default async function ReportesPage() {
     redirect(rutaInicioPorRol(rol));
   }
 
-  let sucursalNombre: string | null = null;
-  if (sucursalId) {
-    const { data: sucursal } = await supabase
-      .from("sucursales")
-      .select("nombre")
-      .eq("id", sucursalId)
-      .maybeSingle();
-    sucursalNombre = (sucursal?.nombre as string | null) ?? null;
-  }
+  const [sucursalRes, marcaRes] = await Promise.all([
+    sucursalId
+      ? supabase
+          .from("sucursales")
+          .select("nombre")
+          .eq("id", sucursalId)
+          .maybeSingle()
+      : Promise.resolve({ data: null }),
+    marcaId
+      ? supabase
+          .from("marcas")
+          .select("nombre")
+          .eq("id", marcaId)
+          .maybeSingle()
+      : Promise.resolve({ data: null }),
+  ]);
 
-  let marcaNombre: string | null = null;
-  if (marcaId) {
-    const { data: marca } = await supabase
-      .from("marcas")
-      .select("nombre")
-      .eq("id", marcaId)
-      .maybeSingle();
-    marcaNombre = (marca?.nombre as string | null) ?? null;
-  }
+  const sucursalNombre =
+    ((sucursalRes.data as { nombre?: string | null } | null)?.nombre) ?? null;
+  const marcaNombre =
+    ((marcaRes.data as { nombre?: string | null } | null)?.nombre) ?? null;
 
   return (
     <ReportesContables

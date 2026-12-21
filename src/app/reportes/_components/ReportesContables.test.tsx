@@ -265,9 +265,13 @@ describe("ReportesContables", () => {
     expect(
       screen.getByRole("button", { name: /Descargar gastos CSV/i }),
     ).toBeDisabled();
-    expect(screen.getByRole("alert")).toHaveTextContent(
-      /No se pudieron cargar los gastos/i,
-    );
+    expect(
+      screen
+        .getAllByRole("alert")
+        .some((elemento) =>
+          /No se pudieron cargar los gastos/i.test(elemento.textContent ?? ""),
+        ),
+    ).toBe(true);
   });
 
   it("permite exportar el corte si solo hay gastos y no ventas", () => {
@@ -402,7 +406,7 @@ describe("ReportesContables", () => {
     expect(screen.getByText("PIC-CUB-00100")).toBeInTheDocument();
     expect(screen.getAllByText("$2,600.00").length).toBeGreaterThan(0);
     expect(
-      screen.getByText(/1 con más de 48 h pendientes/i),
+      screen.getByText(/1 con más de 2 días \(48 h\) pendientes/i),
     ).toBeInTheDocument();
   });
 

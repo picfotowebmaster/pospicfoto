@@ -1,5 +1,6 @@
 import { supabase } from "../supabase/client";
 import type { ClienteFiscal, DatosFiscalesPedido } from "../supabase/types";
+import { cachedQuery, invalidateQueryCache } from "../utils/queryCache";
 
 type DatosFiscalesGuardables = DatosFiscalesPedido & {
   email?: string;
@@ -26,6 +27,7 @@ export async function guardarClienteFiscal(
   );
 
   if (error) throw error;
+  invalidateQueryCache("fiscal:");
 }
 
 export async function buscarClienteFiscal(
@@ -34,30 +36,37 @@ export async function buscarClienteFiscal(
 ): Promise<ClienteFiscal | null> {
   const tel = telefono.trim();
   const correo = email.trim();
+  if (!tel && !correo) return null;
 
-  if (tel) {
-    const { data, error } = await supabase
-      .from("clientes_fiscales")
-      .select("*")
-      .eq("telefono", tel)
-      .limit(1)
-      .maybeSingle();
+  return cachedQuery(
+    `fiscal:${tel}|${correo}`,
+    async () => {
+      if (tel) {
+        const { data, error } = await supabase
+          .from("clientes_fiscales")
+          .select("*")
+          .eq("telefono", tel)
+          .limit(1)
+          .maybeSingle();
 
-    if (error) throw error;
-    if (data) return data as ClienteFiscal;
-  }
+        if (error) throw error;
+        if (data) return data as ClienteFiscal;
+      }
 
-  if (correo) {
-    const { data, error } = await supabase
-      .from("clientes_fiscales")
-      .select("*")
-      .eq("email", correo)
-      .limit(1)
-      .maybeSingle();
+      if (correo) {
+        const { data, error } = await supabase
+          .from("clientes_fiscales")
+          .select("*")
+          .eq("email", correo)
+          .limit(1)
+          .maybeSingle();
 
-    if (error) throw error;
-    if (data) return data as ClienteFiscal;
-  }
+        if (error) throw error;
+        if (data) return data as ClienteFiscal;
+      }
 
-  return null;
+      return null;
+    },
+    120_000,
+  );
 }

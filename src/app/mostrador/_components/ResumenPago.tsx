@@ -24,7 +24,7 @@ interface ResumenPagoProps {
   onDesactivarPagoDividido: () => void;
 }
 
-export function ResumenPago({
+export const ResumenPago = React.memo(function ResumenPago({
   subtotal,
   anticipo,
   total,
@@ -180,4 +180,4 @@ export function ResumenPago({
       </div>
     </div>
   );
-}
+});

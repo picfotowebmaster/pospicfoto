@@ -1,9 +1,14 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { supabase } from "@/lib/supabase/client";
+import { invalidateQueryCache } from "@/lib/utils/queryCache";
 import {
   fetchProductionAreas, fetchWorkflowRoutes, getNextAreas,
   advancePedido, fetchPedidosByArea, fetchUserRole, regresarPedido,
 } from "./workflow";
+
+beforeEach(() => {
+  invalidateQueryCache();
+});
 
 function qb(terminalMethod: string | null = null, data: unknown = null, error: Error | null = null) {
   const builder: Record<string, ReturnType<typeof vi.fn>> = {};

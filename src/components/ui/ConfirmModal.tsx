@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useRef } from "react";
+import React, { useEffect, useId, useRef } from "react";
 import { Button } from "./Button";
 
 interface ConfirmModalProps {
@@ -29,21 +29,28 @@ export function ConfirmModal({
   onCancel,
 }: ConfirmModalProps) {
   const confirmRef = useRef<HTMLButtonElement>(null);
+  const onCancelRef = useRef(onCancel);
+  const titleId = useId();
 
   useEffect(() => {
-    if (open) {
-      confirmRef.current?.focus();
-      const handleKey = (e: KeyboardEvent) => {
-        if (e.key === "Escape") onCancel();
-      };
-      document.addEventListener("keydown", handleKey);
-      document.body.style.overflow = "hidden";
-      return () => {
-        document.removeEventListener("keydown", handleKey);
-        document.body.style.overflow = "";
-      };
-    }
-  }, [open, onCancel]);
+    onCancelRef.current = onCancel;
+  }, [onCancel]);
+
+  useEffect(() => {
+    if (!open) return;
+    const focoPrevio = document.activeElement as HTMLElement | null;
+    confirmRef.current?.focus();
+    const handleKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onCancelRef.current();
+    };
+    document.addEventListener("keydown", handleKey);
+    document.body.style.overflow = "hidden";
+    return () => {
+      document.removeEventListener("keydown", handleKey);
+      document.body.style.overflow = "";
+      focoPrevio?.focus?.();
+    };
+  }, [open]);
 
   if (!open) return null;
 
@@ -65,7 +72,12 @@ export function ConfirmModal({
         className="absolute inset-0 bg-black/50 dark:bg-black/70 animate-[fadeIn_150ms_ease-out]"
         onClick={onCancel}
       />
-      <div className="relative bg-white dark:bg-gray-900 rounded-xl shadow-2xl p-6 w-full max-w-md mx-4 animate-[scaleIn_200ms_ease-out] border border-gray-200 dark:border-gray-700">
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={titleId}
+        className="relative bg-white dark:bg-gray-900 rounded-xl shadow-2xl p-6 w-full max-w-md mx-4 animate-[scaleIn_200ms_ease-out] border border-gray-200 dark:border-gray-700"
+      >
         <div className="flex items-start gap-4">
           <div className={`shrink-0 w-10 h-10 rounded-full flex items-center justify-center ${
             variant === "danger" ? "bg-red-100 dark:bg-red-900/30 text-red-600 dark:text-red-400" :
@@ -75,7 +87,7 @@ export function ConfirmModal({
             <i className={`fas ${iconMap[variant]} text-lg`} />
           </div>
           <div className="flex-1 min-w-0">
-            <h3 className="text-lg font-bold text-gray-900 dark:text-gray-100">{title}</h3>
+            <h3 id={titleId} className="text-lg font-bold text-gray-900 dark:text-gray-100">{title}</h3>
             <p className="text-sm text-gray-600 dark:text-gray-400 mt-1">{message}</p>
             {error && (
               <p

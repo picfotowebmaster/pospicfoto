@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
+  invalidarCacheReporteContable,
   obtenerPedidosReporte,
   obtenerReembolsosPendientes,
   type ReembolsoPendienteRow,
@@ -556,6 +557,7 @@ export function useReportesContables(
 
   const recargar = useCallback(() => {
     if (!rangoValido || sinAlcance) return;
+    invalidarCacheReporteContable();
     setCargando(true);
     setGastosCargando(true);
     setResumenCargando(true);

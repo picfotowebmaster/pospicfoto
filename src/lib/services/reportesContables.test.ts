@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { supabase } from "@/lib/supabase/client";
+import { invalidateQueryCache } from "@/lib/utils/queryCache";
 import { obtenerPedidosReporte } from "./reportesContables";
 
 const pedido = {
@@ -55,6 +56,8 @@ function comoFrom(builder: Builder) {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  vi.mocked(supabase.rpc).mockReset();
+  invalidateQueryCache();
 });
 
 describe("obtenerPedidosReporte", () => {
@@ -167,6 +170,27 @@ describe("obtenerPedidosReporte", () => {
       ascending: true,
     });
     expect(resultado).toEqual([pedidoAnterior]);
+  });
+
+  it("usa el RPC de pedidos cuando está disponible", async () => {
+    vi.mocked(supabase.rpc).mockResolvedValue({
+      data: [pedido],
+      error: null,
+    } as never);
+
+    const resultado = await obtenerPedidosReporte({
+      desde: "2026-11-01",
+      hasta: "2026-11-30",
+    });
+
+    expect(supabase.rpc).toHaveBeenCalledWith("reporte_contable_pedidos", {
+      p_desde: "2026-11-01",
+      p_hasta: "2026-11-30",
+      p_sucursal_id: null,
+      p_marca_id: null,
+    });
+    expect(supabase.from).not.toHaveBeenCalled();
+    expect(resultado).toEqual([pedido]);
   });
 
   it("propaga errores de la consulta", async () => {

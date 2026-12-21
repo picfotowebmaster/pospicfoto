@@ -1,59 +1,144 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useSyncExternalStore } from "react";
 import { useRouter } from "next/navigation";
 import { supabase } from "@/lib/supabase/client";
 import type { Session, AuthChangeEvent } from "@supabase/supabase-js";
 import type { Profile } from "@/lib/supabase/types";
 
-export function useAuth() {
-  const router = useRouter();
-  const [session, setSession] = useState<Session | null>(null);
-  const [profileRecord, setProfileRecord] = useState<{
+interface AuthState {
+  session: Session | null;
+  profileRecord: {
     userId: string;
     profile: Profile | null;
-  } | null>(null);
-  const hasSupabase = supabase != null;
-  const [cargando, setCargando] = useState(hasSupabase);
+  } | null;
+  cargando: boolean;
+}
 
-  useEffect(() => {
-    if (!hasSupabase) return;
+const INITIAL_STATE: AuthState = {
+  session: null,
+  profileRecord: null,
+  cargando: supabase != null,
+};
 
-    supabase.auth.getSession().then((result: { data: { session: Session | null } }) => {
-      setSession(result.data.session);
-      setCargando(false);
-    });
+const PROFILE_COLUMNS =
+  "id, rol, nombre, marca_id, sucursal_id, entidad_emisora_id, created_at";
 
-    const {
-      data: { subscription },
-    } = supabase.auth.onAuthStateChange((_event: AuthChangeEvent, session: Session | null) => {
-      setSession(session);
-    });
+let state: AuthState = INITIAL_STATE;
+let stopAuth: (() => void) | null = null;
+let profileRequestId = 0;
+let profileInFlightFor: string | null = null;
 
-    return () => subscription.unsubscribe();
-  }, [hasSupabase]);
+const listeners = new Set<() => void>();
 
-  useEffect(() => {
-    if (!session?.user.id) return;
-    let ignore = false;
-    const userId = session.user.id;
-    supabase
-      .from("profiles")
-      .select("*")
-      .eq("id", userId)
-      .single()
-      .then(({ data }: { data: unknown }) => {
-        if (!ignore) {
-          setProfileRecord({ userId, profile: data as Profile | null });
-        }
-      })
-      .catch(() => {
-        if (!ignore) setProfileRecord({ userId, profile: null });
+function emit() {
+  for (const listener of listeners) listener();
+}
+
+function setState(patch: Partial<AuthState>) {
+  state = { ...state, ...patch };
+  emit();
+}
+
+function loadProfile(userId: string) {
+  if (!supabase || profileInFlightFor === userId) return;
+  profileInFlightFor = userId;
+  const requestId = ++profileRequestId;
+
+  supabase
+    .from("profiles")
+    .select(PROFILE_COLUMNS)
+    .eq("id", userId)
+    .single()
+    .then(({ data }: { data: unknown }) => {
+      if (requestId !== profileRequestId) return;
+      setState({
+        profileRecord: { userId, profile: data as Profile | null },
       });
-    return () => {
-      ignore = true;
-    };
-  }, [session?.user.id]);
+    })
+    .catch(() => {
+      if (requestId !== profileRequestId) return;
+      setState({ profileRecord: { userId, profile: null } });
+    })
+    .finally(() => {
+      if (profileInFlightFor === userId) profileInFlightFor = null;
+    });
+}
+
+function updateSession(session: Session | null) {
+  const userId = session?.user?.id ?? null;
+
+  if (!userId) {
+    profileRequestId++;
+    profileInFlightFor = null;
+    setState({ session: null, profileRecord: null });
+    return;
+  }
+
+  setState({ session });
+  if (state.profileRecord?.userId !== userId) {
+    loadProfile(userId);
+  }
+}
+
+function startAuth() {
+  if (stopAuth || !supabase) return;
+
+  let active = true;
+
+  supabase.auth
+    .getSession()
+    .then((result: { data: { session: Session | null } }) => {
+      if (!active) return;
+      updateSession(result.data.session);
+      setState({ cargando: false });
+    });
+
+  const {
+    data: { subscription },
+  } = supabase.auth.onAuthStateChange(
+    (_event: AuthChangeEvent, session: Session | null) => {
+      if (active) updateSession(session);
+    },
+  );
+
+  stopAuth = () => {
+    active = false;
+    subscription.unsubscribe();
+    profileRequestId++;
+    profileInFlightFor = null;
+    state = INITIAL_STATE;
+    stopAuth = null;
+  };
+}
+
+function subscribe(callback: () => void) {
+  listeners.add(callback);
+  if (listeners.size === 1) startAuth();
+
+  return () => {
+    listeners.delete(callback);
+    if (listeners.size === 0 && stopAuth) {
+      stopAuth();
+    }
+  };
+}
+
+function getSnapshot() {
+  return state;
+}
+
+function getServerSnapshot() {
+  return INITIAL_STATE;
+}
+
+export function useAuth() {
+  const router = useRouter();
+  const { session, profileRecord, cargando } = useSyncExternalStore(
+    subscribe,
+    getSnapshot,
+    getServerSnapshot,
+  );
 
   const profile =
     profileRecord && profileRecord.userId === session?.user.id
@@ -71,19 +156,16 @@ export function useAuth() {
 
   const signOut = async () => {
     if (!supabase) {
-      setSession(null);
+      updateSession(null);
       router.push("/auth/login");
       return;
     }
-    // Limpiar estado local primero
-    setSession(null);
-    // Luego hacer logout en Supabase
+    updateSession(null);
     try {
       await supabase.auth.signOut();
     } catch (error) {
       console.error("Error en logout:", error);
     }
-    // Finalmente redirigir
     router.push("/auth/login");
   };
 

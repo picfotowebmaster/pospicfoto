@@ -24,9 +24,11 @@ export function useAutocompletar<T>({
   const containerRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const timeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const solicitudRef = useRef(0);
 
   const buscar = useCallback(
     (t: string) => {
+      const solicitud = ++solicitudRef.current;
       setTermino(t);
       if (timeoutRef.current) clearTimeout(timeoutRef.current);
       if (t.length < minChars) {
@@ -39,13 +41,14 @@ export function useAutocompletar<T>({
         setCargando(true);
         try {
           const res = await fetchFn(t);
+          if (solicitud !== solicitudRef.current) return;
           setOpciones(res);
           setAbierto(res.length > 0);
           setIndiceSeleccionado(-1);
         } catch {
-          setOpciones([]);
+          if (solicitud === solicitudRef.current) setOpciones([]);
         } finally {
-          setCargando(false);
+          if (solicitud === solicitudRef.current) setCargando(false);
         }
       }, 250);
     },
@@ -60,10 +63,12 @@ export function useAutocompletar<T>({
 
   const seleccionar = useCallback(
     (item: T) => {
+      solicitudRef.current++;
       if (timeoutRef.current) clearTimeout(timeoutRef.current);
       setTermino(renderItem(item));
       setAbierto(false);
       setOpciones([]);
+      setCargando(false);
       onSelect(item);
     },
     [onSelect, renderItem],

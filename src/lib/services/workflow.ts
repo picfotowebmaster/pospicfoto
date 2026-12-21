@@ -1,5 +1,6 @@
 import { supabase } from "../supabase/client";
 import type { WorkflowRoute, PedidoMovimiento, AreaProduccion } from "../supabase/types";
+import { cachedQuery } from "../utils/queryCache";
 
 interface NextAreaResult {
   destination: string;
@@ -7,25 +8,37 @@ interface NextAreaResult {
 }
 
 export async function fetchProductionAreas() {
-  const { data, error } = await supabase
-    .from("production_areas")
-    .select("*")
-    .order("orden");
+  return cachedQuery(
+    "workflow:production_areas",
+    async () => {
+      const { data, error } = await supabase
+        .from("production_areas")
+        .select("*")
+        .order("orden");
 
-  if (error) {
-    console.error("PostgREST error:", error.code, error.message, error.details);
-    throw error;
-  }
-  return data;
+      if (error) {
+        console.error("PostgREST error:", error.code, error.message, error.details);
+        throw error;
+      }
+      return data;
+    },
+    5 * 60_000,
+  );
 }
 
 export async function fetchWorkflowRoutes() {
-  const { data, error } = await supabase
-    .from("workflow_routes")
-    .select("*");
+  return cachedQuery(
+    "workflow:routes",
+    async () => {
+      const { data, error } = await supabase
+        .from("workflow_routes")
+        .select("*");
 
-  if (error) throw error;
-  return data as WorkflowRoute[];
+      if (error) throw error;
+      return data as WorkflowRoute[];
+    },
+    5 * 60_000,
+  );
 }
 
 export async function getNextAreas(

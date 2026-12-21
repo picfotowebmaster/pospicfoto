@@ -10,7 +10,10 @@ import { TiempoProduccion } from "./_components/TiempoProduccion";
 import { KpisProduccion } from "./_components/KpisProduccion";
 import { fetchKpisProduccion, type KpisProduccion as Kpis } from "@/lib/services/kpis";
 import { construirResumenReporte, type PedidoReporte, type ResumenReporte } from "@/lib/utils/reportes";
-import { obtenerResumenReporteAdmin } from "@/lib/services/reportesAdmin";
+import {
+  obtenerPendientesEntrega,
+  obtenerResumenReporteAdmin,
+} from "@/lib/services/reportesAdmin";
 import { fechaNegocio, hoyNegocio } from "@/lib/utils/fechas";
 import { fetchAllPages } from "@/lib/utils/paginado";
 import type { Pedido } from "@/lib/supabase/types";
@@ -126,6 +129,8 @@ export default function ReportesPage() {
     saldoPendiente: number;
   } | null>(null);
   const [pendientes, setPendientes] = useState<Pedido[]>([]);
+  const [pendientesTotal, setPendientesTotal] = useState(0);
+  const [pendientesPagina, setPendientesPagina] = useState(1);
   const [tiempos, setTiempos] = useState<TiempoRow[]>([]);
   const [kpis, setKpis] = useState<Kpis | null>(null);
 
@@ -133,23 +138,40 @@ export default function ReportesPage() {
   const dias = periodoActual.days;
 
   useEffect(() => {
+    let ignore = false;
+
+    obtenerPendientesEntrega(pendientesPagina)
+      .then(({ pedidos, total }) => {
+        if (ignore) return;
+        setPendientes(pedidos);
+        setPendientesTotal(total);
+      })
+      .catch((err: unknown) => {
+        if (ignore) return;
+        console.error("Error cargando pendientes:", err);
+        showError("Error al cargar pedidos pendientes.");
+      });
+
+    return () => {
+      ignore = true;
+    };
+  }, [pendientesPagina, showError]);
+
+  useEffect(() => {
     const { desde, hasta, diasKpi } = calcularRango(dias);
+    let ignore = false;
 
     async function cargar() {
       setCargando(true);
       try {
-        const [resumenPagos, pendientesRes, tiemposRes, kpisData] =
+        const [resumenPagos, tiemposRes, kpisData] =
           await Promise.all([
             cargarResumenReporte(desde, hasta),
-            supabase
-              .from("pedidos")
-              .select("*")
-              .not("estado", "in", '("entregado","cancelado")')
-              .order("fecha_entrega", { ascending: true })
-              .order("hora_entrega", { ascending: true }),
             supabase.rpc("tiempo_produccion_promedio", { dias: diasKpi }),
             fetchKpisProduccion(diasKpi).catch(() => null),
           ]);
+
+        if (ignore) return;
 
         setVentas(resumenPagos.ventasPorDia as VentaDia[]);
         setCobrado(resumenPagos.cobradoPorDia as VentaDia[]);
@@ -160,10 +182,6 @@ export default function ReportesPage() {
           saldoPendiente: resumenPagos.saldoPendiente,
         });
 
-        if (pendientesRes.data) {
-          setPendientes(pendientesRes.data as Pedido[]);
-        }
-
         if (tiemposRes.data) {
           setTiempos(tiemposRes.data as TiempoRow[]);
         } else if (tiemposRes.error) {
@@ -172,14 +190,18 @@ export default function ReportesPage() {
 
         setKpis(kpisData);
       } catch (err) {
+        if (ignore) return;
         console.error("Error cargando reportes:", err);
         showError("Error al cargar reportes.");
       } finally {
-        setCargando(false);
+        if (!ignore) setCargando(false);
       }
     }
 
     cargar();
+    return () => {
+      ignore = true;
+    };
   }, [periodo, dias, showError]);
 
   return (
@@ -266,7 +288,12 @@ export default function ReportesPage() {
               titulo="Cobrado por método"
             />
             <div className="xl:col-span-2">
-              <PendientesTabla pedidos={pendientes} />
+              <PendientesTabla
+                pedidos={pendientes}
+                total={pendientesTotal}
+                pagina={pendientesPagina}
+                onPaginaChange={setPendientesPagina}
+              />
             </div>
             <div className="xl:col-span-2">
               <TiempoProduccion data={tiempos} />
