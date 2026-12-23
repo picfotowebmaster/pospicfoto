@@ -37,6 +37,7 @@ export interface PedidoReporteContable {
   saldo_cobrado_por?: string | null;
   reembolso_estado?: string | null;
   reembolso_monto?: number | null;
+  reembolso_metodo?: string | null;
   reembolso_realizado_en?: string | null;
   reembolso_realizado_por?: string | null;
   factura_folio?: string | null;
@@ -541,10 +542,13 @@ export function construirReporteContable(
     }
 
     const reembolso = redondear2(Number(pedido.reembolso_monto ?? 0));
+    const metodoReembolso = pedido.reembolso_metodo ?? "";
+    const reembolsoCoincideMetodo =
+      !metodoPago || metodoReembolso === metodoPago;
     if (
       reembolso > 0.01 &&
       pedido.reembolso_estado === "realizado" &&
-      !metodoPago &&
+      reembolsoCoincideMetodo &&
       coincideV
     ) {
       const fechaReembolso = fechaDia(pedido.reembolso_realizado_en);
@@ -553,7 +557,7 @@ export function construirReporteContable(
           pedido,
           "Reembolso",
           fechaReembolso,
-          "Reembolso",
+          metodoReembolso || "Reembolso",
           -reembolso,
           total,
           desglose,

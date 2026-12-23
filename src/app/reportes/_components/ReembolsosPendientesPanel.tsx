@@ -6,6 +6,8 @@ import { Button } from "@/components/ui/Button";
 import { Skeleton } from "@/components/ui/Skeleton";
 import { useMediaQuery } from "@/lib/hooks/useMediaQuery";
 import type { ReembolsoPendiente } from "@/lib/utils/reportesContables";
+import type { MetodoPago } from "@/lib/supabase/types";
+import { METODOS_PAGO } from "@/lib/utils/constantes";
 
 interface ReembolsosPendientesPanelProps {
   reembolsos: ReembolsoPendiente[];
@@ -15,6 +17,11 @@ interface ReembolsosPendientesPanelProps {
   onReintentar?: () => void;
   mostrarContexto?: boolean;
   puedeVerPedido?: boolean;
+  puedeRegistrarReembolso?: boolean;
+  onRegistrarReembolso?: (
+    reembolso: ReembolsoPendiente,
+    metodo: MetodoPago,
+  ) => Promise<void>;
 }
 
 const formatoMoneda = new Intl.NumberFormat("es-MX", {
@@ -38,9 +45,42 @@ export function ReembolsosPendientesPanel({
   onReintentar,
   mostrarContexto = false,
   puedeVerPedido = false,
+  puedeRegistrarReembolso = false,
+  onRegistrarReembolso,
 }: ReembolsosPendientesPanelProps) {
   const esMovil = useMediaQuery("(max-width: 767px)");
   const [mostrarTodos, setMostrarTodos] = useState(false);
+  const [reembolsoModal, setReembolsoModal] =
+    useState<ReembolsoPendiente | null>(null);
+  const [metodoReembolso, setMetodoReembolso] =
+    useState<MetodoPago>("Efectivo");
+  const [registrando, setRegistrando] = useState(false);
+  const [errorRegistro, setErrorRegistro] = useState("");
+  const mostrarAcciones = puedeVerPedido || puedeRegistrarReembolso;
+
+  function abrirModalReembolso(reembolso: ReembolsoPendiente) {
+    setMetodoReembolso("Efectivo");
+    setErrorRegistro("");
+    setReembolsoModal(reembolso);
+  }
+
+  async function confirmarReembolso() {
+    if (!reembolsoModal || !onRegistrarReembolso) return;
+    setRegistrando(true);
+    setErrorRegistro("");
+    try {
+      await onRegistrarReembolso(reembolsoModal, metodoReembolso);
+      setReembolsoModal(null);
+    } catch (err) {
+      setErrorRegistro(
+        err instanceof Error
+          ? err.message
+          : "Error al registrar el reembolso.",
+      );
+    } finally {
+      setRegistrando(false);
+    }
+  }
   const vencidos = reembolsos.filter(
     (reembolso) => reembolso.diasPendiente > UMBRAL_ALERTA_DIAS,
   ).length;
@@ -180,15 +220,29 @@ export function ReembolsosPendientesPanel({
                       Vendió: {reembolso.vendedorNombre} · Canceló:{" "}
                       {reembolso.canceladoPorNombre}
                     </p>
-                    {puedeVerPedido && (
-                      <div className="flex justify-end pt-1">
-                        <Link
-                          href={hrefPedido(reembolso)}
-                          aria-label={`Ver pedido ${folio}`}
-                          className="text-xs font-medium text-blue-600 dark:text-blue-400 hover:underline"
-                        >
-                          Ver pedido
-                        </Link>
+                    {mostrarAcciones && (
+                      <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
+                        {puedeVerPedido && (
+                          <Link
+                            href={hrefPedido(reembolso)}
+                            aria-label={`Ver pedido ${folio}`}
+                            className="text-xs font-medium text-blue-600 dark:text-blue-400 hover:underline"
+                          >
+                            Ver pedido
+                          </Link>
+                        )}
+                        {puedeRegistrarReembolso &&
+                          onRegistrarReembolso && (
+                            <button
+                              type="button"
+                              onClick={() => abrirModalReembolso(reembolso)}
+                              aria-label={`Registrar reembolso ${folio}`}
+                              className="text-xs font-semibold rounded px-2 py-1 bg-emerald-600 text-white hover:bg-emerald-700 transition-colors cursor-pointer"
+                            >
+                              <i className="fas fa-hand-holding-dollar mr-1" />
+                              Registrar reembolso
+                            </button>
+                          )}
                       </div>
                     )}
                   </article>
@@ -240,7 +294,7 @@ export function ReembolsosPendientesPanel({
                     >
                       Monto
                     </th>
-                    {puedeVerPedido && (
+                    {mostrarAcciones && (
                       <th scope="col" className="px-3 py-2 font-medium">
                         <span className="sr-only">Acciones</span>
                       </th>
@@ -292,15 +346,33 @@ export function ReembolsosPendientesPanel({
                         <td className="px-3 py-2 text-right font-semibold text-amber-800 dark:text-amber-300 whitespace-nowrap">
                           {formatoMoneda.format(reembolso.monto)}
                         </td>
-                        {puedeVerPedido && (
+                        {mostrarAcciones && (
                           <td className="px-3 py-2 text-right">
-                            <Link
-                              href={hrefPedido(reembolso)}
-                              aria-label={`Ver pedido ${folio}`}
-                              className="text-xs font-medium text-blue-600 dark:text-blue-400 hover:underline whitespace-nowrap"
-                            >
-                              Ver pedido
-                            </Link>
+                            <div className="flex items-center justify-end gap-2">
+                              {puedeVerPedido && (
+                                <Link
+                                  href={hrefPedido(reembolso)}
+                                  aria-label={`Ver pedido ${folio}`}
+                                  className="text-xs font-medium text-blue-600 dark:text-blue-400 hover:underline whitespace-nowrap"
+                                >
+                                  Ver pedido
+                                </Link>
+                              )}
+                              {puedeRegistrarReembolso &&
+                                onRegistrarReembolso && (
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      abrirModalReembolso(reembolso)
+                                    }
+                                    aria-label={`Registrar reembolso ${folio}`}
+                                    className="text-xs font-semibold rounded px-2 py-1 bg-emerald-600 text-white hover:bg-emerald-700 transition-colors cursor-pointer whitespace-nowrap"
+                                  >
+                                    <i className="fas fa-hand-holding-dollar mr-1" />
+                                    Registrar reembolso
+                                  </button>
+                                )}
+                            </div>
                           </td>
                         )}
                       </tr>
@@ -316,7 +388,7 @@ export function ReembolsosPendientesPanel({
                     <td className="px-3 py-2 text-right text-amber-900 dark:text-amber-200 whitespace-nowrap">
                       {formatoMoneda.format(total)}
                     </td>
-                    {puedeVerPedido && <td className="px-3 py-2" />}
+                    {mostrarAcciones && <td className="px-3 py-2" />}
                   </tr>
                 </tbody>
               </table>
@@ -337,6 +409,97 @@ export function ReembolsosPendientesPanel({
             </div>
           )}
         </>
+      )}
+
+      {reembolsoModal && (
+        <div
+          className="fixed inset-0 z-60 flex items-center justify-center p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="confirmar-reembolso-titulo"
+        >
+          <div
+            className="fixed inset-0 bg-black/40 dark:bg-black/60"
+            onClick={() => {
+              if (!registrando) setReembolsoModal(null);
+            }}
+          />
+          <div className="relative bg-white dark:bg-gray-900 rounded-2xl shadow-2xl w-full max-w-md p-5 space-y-4">
+            <div>
+              <h4
+                id="confirmar-reembolso-titulo"
+                className="text-base font-bold text-gray-900 dark:text-gray-100"
+              >
+                Registrar reembolso
+              </h4>
+              <p className="text-xs text-gray-500 dark:text-gray-400 mt-0.5">
+                {reembolsoModal.numeroPedido || reembolsoModal.id.slice(0, 8)}{" "}
+                · {reembolsoModal.clienteNombre}
+              </p>
+            </div>
+
+            <div className="bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800 rounded-xl p-3 text-center">
+              <p className="text-[11px] font-medium text-amber-700 dark:text-amber-300 uppercase tracking-wide">
+                Monto a reembolsar
+              </p>
+              <p className="text-2xl font-bold text-amber-700 dark:text-amber-300 mt-1">
+                {formatoMoneda.format(reembolsoModal.monto)}
+              </p>
+            </div>
+
+            <div>
+              <label
+                htmlFor="reembolso-metodo-reportes"
+                className="block text-xs font-medium text-gray-500 dark:text-gray-400 mb-1"
+              >
+                Método del reembolso
+              </label>
+              <select
+                id="reembolso-metodo-reportes"
+                value={metodoReembolso}
+                onChange={(e) =>
+                  setMetodoReembolso(e.target.value as MetodoPago)
+                }
+                disabled={registrando}
+                className="w-full border border-gray-300 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-100 rounded-lg px-2.5 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+              >
+                {METODOS_PAGO.map((metodo) => (
+                  <option key={metodo.value} value={metodo.value}>
+                    {metodo.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            {errorRegistro && (
+              <div className="bg-red-50 dark:bg-red-900/20 text-red-600 dark:text-red-400 text-xs px-3 py-2 rounded-lg">
+                {errorRegistro}
+              </div>
+            )}
+
+            <div className="flex justify-end gap-2 pt-1">
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={() => setReembolsoModal(null)}
+                disabled={registrando}
+              >
+                Cancelar
+              </Button>
+              <Button
+                variant="success"
+                size="sm"
+                onClick={confirmarReembolso}
+                disabled={registrando}
+              >
+                <i className="fas fa-hand-holding-dollar mr-1" />
+                {registrando
+                  ? "Registrando..."
+                  : "Marcar reembolso realizado"}
+              </Button>
+            </div>
+          </div>
+        </div>
       )}
     </div>
   );

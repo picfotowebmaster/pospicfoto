@@ -229,12 +229,20 @@ function DetallePedido({
         </div>
       )}
 
-      {pedido.estado === "cancelado" && (
+      {(pedido.estado === "cancelado" || pedido.cancelado_en) && (
         <div className="bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 rounded-lg p-3 space-y-1.5">
           <p className="text-sm font-semibold text-red-700 dark:text-red-300 flex items-center gap-1.5">
             <i className="fas fa-times-circle" />
-            Venta cancelada
+            {pedido.estado === "cancelado"
+              ? "Venta cancelada"
+              : "Cancelación registrada con estado inconsistente"}
           </p>
+          {pedido.estado !== "cancelado" && (
+            <p className="text-xs font-medium text-amber-700 dark:text-amber-300">
+              El pedido está en estado “{pedido.estado}”, pero tiene una
+              cancelación registrada.
+            </p>
+          )}
           <p className="text-xs text-gray-700 dark:text-gray-200">
             <span className="font-semibold">Motivo:</span>{" "}
             {etiquetaMotivoCancelacion(pedido.motivo_cancelacion)}
@@ -251,9 +259,15 @@ function DetallePedido({
               {pedido.cancelacion_notas}
             </p>
           )}
-          {pedido.reembolso_estado === "pendiente" && (
-            <div className="pt-1 space-y-2">
-              <p className="text-xs font-medium text-amber-700 dark:text-amber-300">
+        </div>
+      )}
+
+      {(pedido.reembolso_estado === "pendiente" ||
+        pedido.reembolso_estado === "realizado") && (
+        <div className="bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800 rounded-lg p-3 space-y-2">
+          {pedido.reembolso_estado === "pendiente" ? (
+            <>
+              <p className="text-sm font-semibold text-amber-800 dark:text-amber-300">
                 Reembolso pendiente:{" "}
                 {new Intl.NumberFormat("es-MX", {
                   style: "currency",
@@ -297,12 +311,12 @@ function DetallePedido({
                   </Button>
                 </div>
               )}
-            </div>
-          )}
-          {pedido.reembolso_estado === "realizado" && (
-            <p className="text-xs font-medium text-green-700 dark:text-green-300">
+            </>
+          ) : (
+            <p className="text-sm font-semibold text-green-700 dark:text-green-300">
               <i className="fas fa-check-circle mr-1" />
               Reembolso realizado
+              {pedido.reembolso_metodo ? ` (${pedido.reembolso_metodo})` : ""}
             </p>
           )}
         </div>

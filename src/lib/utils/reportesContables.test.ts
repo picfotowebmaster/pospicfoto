@@ -212,6 +212,61 @@ describe("construirReporteContable", () => {
     ).toEqual({ Tarjeta: 58, Efectivo: 58 });
   });
 
+  it("incluye y descuenta el reembolso en efectivo al filtrar por Efectivo", () => {
+    const cancelado = pedido({
+      estado: "cancelado",
+      anticipo: 58,
+      total: 58,
+      metodo_pago: "Efectivo",
+      reembolso_estado: "realizado",
+      reembolso_monto: 58,
+      reembolso_metodo: "Efectivo",
+      reembolso_realizado_en: "2026-11-20T18:00:00.000Z",
+    });
+
+    const reporte = construirReporteContable(
+      [cancelado],
+      NOVIEMBRE,
+      "Efectivo",
+    );
+
+    expect(reporte.totalVendido).toBe(0);
+    expect(reporte.totalCobrado).toBe(0);
+    expect(reporte.totalReembolsado).toBe(58);
+    expect(reporte.movimientos.map((m) => m.tipo)).toEqual([
+      "Anticipo",
+      "Reembolso",
+    ]);
+    expect(reporte.movimientos[1]).toMatchObject({
+      tipo: "Reembolso",
+      metodoPago: "Efectivo",
+      importe: -58,
+    });
+  });
+
+  it("no descuenta un reembolso de otro método al filtrar por Efectivo", () => {
+    const cancelado = pedido({
+      estado: "cancelado",
+      anticipo: 58,
+      total: 58,
+      metodo_pago: "Efectivo",
+      reembolso_estado: "realizado",
+      reembolso_monto: 58,
+      reembolso_metodo: "Tarjeta",
+      reembolso_realizado_en: "2026-11-20T18:00:00.000Z",
+    });
+
+    const reporte = construirReporteContable(
+      [cancelado],
+      NOVIEMBRE,
+      "Efectivo",
+    );
+
+    expect(reporte.totalCobrado).toBe(58);
+    expect(reporte.totalReembolsado).toBe(0);
+    expect(reporte.movimientos.map((m) => m.tipo)).toEqual(["Anticipo"]);
+  });
+
   it("aplica el reembolso en el periodo en que se realizó", () => {
     const cancelado = pedido({
       estado: "cancelado",

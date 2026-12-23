@@ -389,8 +389,14 @@ describe("filasMovimientosContables", () => {
       "uuid-1",
       "timbrada",
     ]);
-    expect(filas[filas.length - 1][0]).toBe("Totales");
-    expect(filas[filas.length - 1][11]).toBe("116.00");
+    const totales = filas.find(
+      (fila) => fila[0] === "Totales" && fila.length === 19,
+    );
+    expect(totales?.[11]).toBe("116.00");
+    expect(filas).toContainEqual(["Cobrado bruto", "116.00"]);
+    expect(filas).toContainEqual(["Ventas canceladas", "0.00"]);
+    expect(filas).toContainEqual(["Reembolsos", "0.00"]);
+    expect(filas).toContainEqual(["Cobrado neto", "116.00"]);
   });
 
   it("muestra reembolsos con importe negativo", () => {
@@ -427,6 +433,49 @@ describe("filasMovimientosContables", () => {
     expect(filas).toContainEqual(
       expect.arrayContaining(["Reembolso", "Reembolso", "-58.00"]),
     );
-    expect(filas[filas.length - 1][11]).toBe("-58.00");
+    const totales = filas.find(
+      (fila) => fila[0] === "Totales" && fila.length === 19,
+    );
+    expect(totales?.[11]).toBe("-58.00");
+    expect(filas).toContainEqual(["Cobrado bruto", "0.00"]);
+    expect(filas).toContainEqual(["Ventas canceladas", "0.00"]);
+    expect(filas).toContainEqual(["Reembolsos", "58.00"]);
+    expect(filas).toContainEqual(["Cobrado neto", "-58.00"]);
+  });
+
+  it("separa ventas canceladas del cobrado neto en el CSV", () => {
+    const movimientos: MovimientoContable[] = [
+      {
+        pedidoId: "p2",
+        numeroPedido: "PIC-CUB-02006",
+        clienteNombre: "GERARDO ZAMORA",
+        clienteRfc: null,
+        sucursalId: "suc-1",
+        sucursalNombre: "Cuba",
+        marcaId: "mar-1",
+        marcaNombre: "Picfoto",
+        vendedorId: "v1",
+        vendedorNombre: "INGRID ZUÑIGA",
+        cobradoPorId: "v1",
+        cobradoPorNombre: "INGRID ZUÑIGA",
+        fechaVenta: "2026-12-21",
+        fechaCobro: "2026-12-21",
+        tipo: "Anticipo",
+        metodoPago: "Efectivo",
+        importe: 150,
+        subtotal: 129.31,
+        iva: 20.69,
+        total: 150,
+        estado: "cancelado",
+        facturaFolio: null,
+        facturaUuid: null,
+        facturaEstado: null,
+      },
+    ];
+    const filas = filasMovimientosContables(movimientos, meta);
+    expect(filas).toContainEqual(["Cobrado bruto", "150.00"]);
+    expect(filas).toContainEqual(["Ventas canceladas", "150.00"]);
+    expect(filas).toContainEqual(["Reembolsos", "0.00"]);
+    expect(filas).toContainEqual(["Cobrado neto", "150.00"]);
   });
 });

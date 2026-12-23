@@ -4,6 +4,8 @@ import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/Button";
 import { ConfirmModal } from "@/components/ui/ConfirmModal";
 import { fetchMovimientosByPedido } from "@/lib/services/workflow";
+import { obtenerResumenSaldoVenta } from "@/lib/services/pedidos";
+import type { ResumenSaldoVenta } from "@/lib/utils/pedido";
 import { PedidoColaboracion } from "./PedidoColaboracion";
 import { METODOS_PAGO } from "@/lib/utils/constantes";
 import type { Pedido, PedidoMovimiento, PrioridadPedido, MetodoPago } from "@/lib/supabase/types";
@@ -57,6 +59,10 @@ export function PedidoDetailPanel({
   const [confirmarEntrega, setConfirmarEntrega] = useState(false);
   const [metodoSaldo, setMetodoSaldo] = useState<MetodoPago>("Efectivo");
   const [cobrando, setCobrando] = useState(false);
+  const [resumenVenta, setResumenVenta] = useState<{
+    pedidoId: string;
+    resumen: ResumenSaldoVenta;
+  } | null>(null);
   const [historial, setHistorial] = useState<{
     id: string;
     movimientos: PedidoMovimiento[];
@@ -67,6 +73,11 @@ export function PedidoDetailPanel({
   useEffect(() => {
     if (!pedidoId) return;
     let ignore = false;
+    obtenerResumenSaldoVenta(pedidoId)
+      .then((resumen) => {
+        if (!ignore) setResumenVenta({ pedidoId, resumen });
+      })
+      .catch(() => {});
     fetchMovimientosByPedido(pedidoId)
       .then((data) => {
         if (!ignore) setHistorial({ id: pedidoId, movimientos: data });
@@ -88,6 +99,16 @@ export function PedidoDetailPanel({
     (id && areas.find((a) => a.id === id)?.nombre) || id || "—";
 
   const resta = pedido.total - pedido.anticipo;
+  const resumenActual =
+    resumenVenta && resumenVenta.pedidoId === pedidoId
+      ? resumenVenta.resumen
+      : null;
+  const saldoVenta = resumenActual
+    ? resumenActual.saldoTotal
+    : pedido.saldo_cobrado
+      ? 0
+      : Math.max(0, resta);
+  const ticketsPendientes = resumenActual?.pedidosPendientes.length ?? 0;
 
   const sla = getSlaLevel(pedido.fecha_entrega, pedido.hora_entrega);
   const slaStyle = SLA_STYLES[sla];
@@ -285,14 +306,24 @@ export function PedidoDetailPanel({
               </div>
             </div>
 
-            {resta > 0 && onLiquidarSaldo && (
-              pedido.saldo_cobrado ? (
-                <p className="mt-3 text-xs font-semibold text-green-700 dark:text-green-400 inline-flex items-center gap-1.5">
-                  <i className="fas fa-check-circle" />
-                  Saldo cobrado ({pedido.saldo_metodo_pago || "—"})
-                </p>
-              ) : (
-                <div className="mt-3 flex items-center gap-2">
+            {saldoVenta > 0.01 && onLiquidarSaldo && (
+              <div className="mt-3 space-y-2">
+                {ticketsPendientes > 1 && (
+                  <p className="text-xs font-medium text-amber-700 dark:text-amber-300">
+                    Esta venta tiene {ticketsPendientes} tickets pendientes; se
+                    liquidarán todos juntos.
+                  </p>
+                )}
+                {pedido.saldo_cobrado && (
+                  <p className="text-xs font-semibold text-green-700 dark:text-green-400 inline-flex items-center gap-1.5">
+                    <i className="fas fa-check-circle" />
+                    Este ticket ya está liquidado
+                    {pedido.saldo_metodo_pago
+                      ? ` (${pedido.saldo_metodo_pago})`
+                      : ""}
+                  </p>
+                )}
+                <div className="flex items-center gap-2">
                   <select
                     value={metodoSaldo}
                     onChange={(e) => setMetodoSaldo(e.target.value as MetodoPago)}
@@ -314,6 +345,8 @@ export function PedidoDetailPanel({
                       setCobrando(true);
                       try {
                         await onLiquidarSaldo(pedido.id, metodoSaldo);
+                        const resumen = await obtenerResumenSaldoVenta(pedido.id);
+                        setResumenVenta({ pedidoId: pedido.id, resumen });
                       } catch {
                         /* notificado en el hook */
                       } finally {
@@ -326,10 +359,16 @@ export function PedidoDetailPanel({
                     ) : (
                       <i className="fas fa-hand-holding-dollar mr-1" />
                     )}
-                    Registrar cobro ${resta.toFixed(2)}
+                    Registrar cobro ${saldoVenta.toFixed(2)}
                   </Button>
                 </div>
-              )
+              </div>
+            )}
+            {saldoVenta <= 0.01 && resta > 0.01 && pedido.saldo_cobrado && (
+              <p className="mt-3 text-xs font-semibold text-green-700 dark:text-green-400 inline-flex items-center gap-1.5">
+                <i className="fas fa-check-circle" />
+                Saldo cobrado ({pedido.saldo_metodo_pago || "—"})
+              </p>
             )}
           </div>
 

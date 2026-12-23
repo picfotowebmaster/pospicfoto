@@ -5,18 +5,13 @@ import dynamic from "next/dynamic";
 import Link from "next/link";
 import { supabase } from "@/lib/supabase/client";
 import { useToast } from "@/components/ui/Toast";
-import { PendientesTabla } from "./_components/PendientesTabla";
 import { TiempoProduccion } from "./_components/TiempoProduccion";
 import { KpisProduccion } from "./_components/KpisProduccion";
 import { fetchKpisProduccion, type KpisProduccion as Kpis } from "@/lib/services/kpis";
 import { construirResumenReporte, type PedidoReporte, type ResumenReporte } from "@/lib/utils/reportes";
-import {
-  obtenerPendientesEntrega,
-  obtenerResumenReporteAdmin,
-} from "@/lib/services/reportesAdmin";
+import { obtenerResumenReporteAdmin } from "@/lib/services/reportesAdmin";
 import { fechaNegocio, hoyNegocio } from "@/lib/utils/fechas";
 import { fetchAllPages } from "@/lib/utils/paginado";
-import type { Pedido } from "@/lib/supabase/types";
 
 const VentasChart = dynamic(
   () => import("./_components/VentasChart").then((m) => ({ default: m.VentasChart })),
@@ -128,34 +123,11 @@ export default function ReportesPage() {
     totalCobrado: number;
     saldoPendiente: number;
   } | null>(null);
-  const [pendientes, setPendientes] = useState<Pedido[]>([]);
-  const [pendientesTotal, setPendientesTotal] = useState(0);
-  const [pendientesPagina, setPendientesPagina] = useState(1);
   const [tiempos, setTiempos] = useState<TiempoRow[]>([]);
   const [kpis, setKpis] = useState<Kpis | null>(null);
 
   const periodoActual = PERIODOS.find((p) => p.key === periodo) ?? PERIODOS[2];
   const dias = periodoActual.days;
-
-  useEffect(() => {
-    let ignore = false;
-
-    obtenerPendientesEntrega(pendientesPagina)
-      .then(({ pedidos, total }) => {
-        if (ignore) return;
-        setPendientes(pedidos);
-        setPendientesTotal(total);
-      })
-      .catch((err: unknown) => {
-        if (ignore) return;
-        console.error("Error cargando pendientes:", err);
-        showError("Error al cargar pedidos pendientes.");
-      });
-
-    return () => {
-      ignore = true;
-    };
-  }, [pendientesPagina, showError]);
 
   useEffect(() => {
     const { desde, hasta, diasKpi } = calcularRango(dias);
@@ -287,14 +259,6 @@ export default function ReportesPage() {
               data={metodosPago}
               titulo="Cobrado por método"
             />
-            <div className="xl:col-span-2">
-              <PendientesTabla
-                pedidos={pendientes}
-                total={pendientesTotal}
-                pagina={pendientesPagina}
-                onPaginaChange={setPendientesPagina}
-              />
-            </div>
             <div className="xl:col-span-2">
               <TiempoProduccion data={tiempos} />
             </div>

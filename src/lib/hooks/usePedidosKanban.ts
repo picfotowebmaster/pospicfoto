@@ -353,20 +353,38 @@ export function usePedidosKanban(areaFiltro?: string, onNuevoPedido?: (pedido: P
       try {
         await liquidarSaldoService(pedidoId, metodo, cobradoPorId);
         const ahora = new Date().toISOString();
-        actualizarLocal(pedidoId, {
-          saldo_cobrado: true,
-          saldo_metodo_pago: metodo,
-          saldo_cobrado_en: ahora,
-          saldo_cobrado_por: cobradoPorId,
-          fecha_pago_total: ahora,
-        });
-        showSuccess("Cobro de saldo registrado");
+        const ancla = pedidosRef.current.find((p) => p.id === pedidoId);
+        const claveVenta =
+          ancla?.factura_numero || ancla?.numero_pedido || null;
+        setPedidos((prev) =>
+          prev.map((p) => {
+            const mismaVenta =
+              claveVenta &&
+              (p.factura_numero === claveVenta ||
+                p.numero_pedido === claveVenta);
+            const pendienteMismaVenta =
+              mismaVenta &&
+              p.estado !== "cancelado" &&
+              !p.saldo_cobrado &&
+              p.total - p.anticipo > 0.01;
+            if (p.id !== pedidoId && !pendienteMismaVenta) return p;
+            return {
+              ...p,
+              saldo_cobrado: true,
+              saldo_metodo_pago: metodo,
+              saldo_cobrado_en: ahora,
+              saldo_cobrado_por: cobradoPorId,
+              fecha_pago_total: ahora,
+            };
+          }),
+        );
+        showSuccess("Venta liquidada. Tickets actualizados.");
       } catch (err) {
         showError(err instanceof Error ? err.message : "Error al registrar el cobro");
         throw err;
       }
     },
-    [actualizarLocal, showError, showSuccess],
+    [showError, showSuccess],
   );
 
   const bulkAvanzar = useCallback(

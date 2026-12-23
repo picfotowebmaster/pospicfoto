@@ -15,9 +15,11 @@ import {
   asignarPedido,
   actualizarNotas,
   actualizarCorreccion,
+  actualizarEstadoPedido,
   buscarClientes,
   liquidarSaldo,
   liquidarSaldoConPagos,
+  obtenerResumenSaldoVenta,
   contarPedidos,
 } from "./pedidos";
 import type { PedidoDraft } from "@/lib/supabase/types";
@@ -932,18 +934,27 @@ describe("buscarClientes", () => {
 describe("liquidarSaldo", () => {
   beforeEach(() => vi.clearAllMocks());
 
+  const anclaBase = {
+    id: "p1",
+    numero_pedido: "PIC-PAL-00001",
+    factura_numero: null,
+    cliente_nombre: "Cliente",
+    estado: "pendiente",
+    total: 200,
+    anticipo: 140,
+    saldo_cobrado: false,
+  };
+
   it("registra el saldo como pago y usa el RPC de saldo", async () => {
-    const b = qb("maybeSingle", {
-      total: 200,
-      anticipo: 140,
-      saldo_cobrado: false,
-    });
+    const b = qb("maybeSingle", anclaBase);
     vi.mocked(supabase.from).mockReturnValue(b as ReturnType<typeof supabase.from>);
     vi.mocked(supabase.rpc).mockResolvedValue({ data: null, error: null });
 
     await liquidarSaldo("p1", "Tarjeta", "usuario-1");
 
-    expect(b.select).toHaveBeenCalledWith("total, anticipo, saldo_cobrado");
+    expect(b.select).toHaveBeenCalledWith(
+      "id, numero_pedido, factura_numero, cliente_nombre, estado, total, anticipo, saldo_cobrado",
+    );
     expect(b.eq).toHaveBeenCalledWith("id", "p1");
     expect(supabase.rpc).toHaveBeenCalledWith("registrar_pagos_saldo", {
       p_pedido_id: "p1",
@@ -952,28 +963,139 @@ describe("liquidarSaldo", () => {
     });
   });
 
-  it("rechaza una doble liquidación", async () => {
-    const b = qb("maybeSingle", {
-      total: 200,
-      anticipo: 140,
-      saldo_cobrado: true,
+  it("cobra el saldo pendiente de toda la venta multi-ticket", async () => {
+    const primero = qb("maybeSingle", {
+      ...anclaBase,
+      factura_numero: "VTA-PIC-PAL-00001",
     });
+    const grupo = qb();
+    let ordenes = 0;
+    grupo.order = vi.fn().mockImplementation(() => {
+      ordenes++;
+      return ordenes === 1
+        ? grupo
+        : Promise.resolve({
+            data: [
+              { ...anclaBase, id: "p1", saldo_cobrado: true },
+              {
+                ...anclaBase,
+                id: "p2",
+                numero_pedido: "PIC-PAL-00002",
+                total: 165,
+                anticipo: 115.5,
+              },
+            ],
+            error: null,
+          });
+    });
+    let llamadas = 0;
+    vi.mocked(supabase.from).mockImplementation(() =>
+      (llamadas++ === 0 ? primero : grupo) as ReturnType<typeof supabase.from>,
+    );
+    vi.mocked(supabase.rpc).mockResolvedValue({ data: null, error: null });
+
+    await liquidarSaldo("p1", "Efectivo", null);
+
+    expect(supabase.rpc).toHaveBeenCalledWith("registrar_pagos_saldo", {
+      p_pedido_id: "p1",
+      p_pagos: [{ metodo: "Efectivo", monto: 49.5 }],
+      p_cobrado_por: null,
+    });
+  });
+
+  it("rechaza una doble liquidación", async () => {
+    const b = qb("maybeSingle", { ...anclaBase, saldo_cobrado: true });
     vi.mocked(supabase.from).mockReturnValue(b as ReturnType<typeof supabase.from>);
     await expect(liquidarSaldo("p1", "Efectivo", null)).rejects.toThrow(
-      "El saldo ya fue cobrado o el pedido no existe.",
+      "El saldo ya fue cobrado o la venta no tiene saldo pendiente.",
     );
   });
 
   it("rechaza un pedido sin saldo pendiente", async () => {
-    const b = qb("maybeSingle", {
-      total: 200,
-      anticipo: 200,
-      saldo_cobrado: false,
-    });
+    const b = qb("maybeSingle", { ...anclaBase, anticipo: 200 });
     vi.mocked(supabase.from).mockReturnValue(b as ReturnType<typeof supabase.from>);
     await expect(liquidarSaldo("p1", "Efectivo", null)).rejects.toThrow(
-      "El pedido no tiene saldo pendiente.",
+      "El saldo ya fue cobrado o la venta no tiene saldo pendiente.",
     );
+  });
+});
+
+describe("obtenerResumenSaldoVenta", () => {
+  beforeEach(() => vi.clearAllMocks());
+
+  it("suma solo tickets activos con saldo pendiente", async () => {
+    const ancla = qb("maybeSingle", {
+      id: "p1",
+      numero_pedido: "PIC-PAL-00001",
+      factura_numero: "VTA-PIC-PAL-00001",
+      cliente_nombre: "Cliente",
+      estado: "pendiente",
+      total: 100,
+      anticipo: 50,
+      saldo_cobrado: false,
+    });
+    const grupo = qb();
+    let ordenes = 0;
+    grupo.order = vi.fn().mockImplementation(() => {
+      ordenes++;
+      return ordenes === 1
+        ? grupo
+        : Promise.resolve({
+            data: [
+              {
+                id: "p1",
+                numero_pedido: "PIC-PAL-00001",
+                factura_numero: "VTA-PIC-PAL-00001",
+                cliente_nombre: "Cliente",
+                estado: "pendiente",
+                total: 100,
+                anticipo: 50,
+                saldo_cobrado: false,
+              },
+              {
+                id: "p2",
+                numero_pedido: "PIC-PAL-00002",
+                factura_numero: "VTA-PIC-PAL-00001",
+                cliente_nombre: "Cliente",
+                estado: "pendiente",
+                total: 200,
+                anticipo: 80,
+                saldo_cobrado: false,
+              },
+              {
+                id: "p3",
+                numero_pedido: "PIC-PAL-00003",
+                factura_numero: "VTA-PIC-PAL-00001",
+                cliente_nombre: "Cliente",
+                estado: "pendiente",
+                total: 90,
+                anticipo: 30,
+                saldo_cobrado: true,
+              },
+              {
+                id: "p4",
+                numero_pedido: "PIC-PAL-00004",
+                factura_numero: "VTA-PIC-PAL-00001",
+                cliente_nombre: "Cliente",
+                estado: "cancelado",
+                total: 50,
+                anticipo: 0,
+                saldo_cobrado: false,
+              },
+            ],
+            error: null,
+          });
+    });
+    let llamadas = 0;
+    vi.mocked(supabase.from).mockImplementation(() =>
+      (llamadas++ === 0 ? ancla : grupo) as ReturnType<typeof supabase.from>,
+    );
+
+    const resumen = await obtenerResumenSaldoVenta("p1");
+
+    expect(resumen.saldoTotal).toBe(170);
+    expect(resumen.pedidosPendientes.map((p) => p.id)).toEqual(["p1", "p2"]);
+    expect(resumen.totalTicketsVenta).toBe(3);
   });
 });
 
@@ -1069,5 +1191,33 @@ describe("contarPedidos", () => {
     } as unknown as ReturnType<typeof supabase.from>);
 
     await expect(contarPedidos({})).rejects.toThrow("db");
+  });
+});
+
+describe("actualizarEstadoPedido", () => {
+  beforeEach(() => vi.clearAllMocks());
+
+  it("bloquea cambiar el estado de un pedido cancelado", async () => {
+    mockFrom(() => qb("single", { area_actual: "listo", estado: "cancelado" }) as ReturnType<typeof supabase.from>);
+    await expect(actualizarEstadoPedido("p1", "listo")).rejects.toThrow(
+      "No se puede cambiar el estado de un pedido cancelado.",
+    );
+  });
+
+  it("actualiza un pedido vigente a listo", async () => {
+    let calls = 0;
+    mockFrom((table) => {
+      calls++;
+      if (table === "pedidos" && calls === 1) {
+        return qb("single", { area_actual: "mostrador", estado: "pendiente" }) as ReturnType<typeof supabase.from>;
+      }
+      if (table === "pedidos") return qb("eq", null) as ReturnType<typeof supabase.from>;
+      if (table === "pedido_movimientos") {
+        return qb("single", { id: "mov1", from_area: "mostrador", to_area: "listo" }) as ReturnType<typeof supabase.from>;
+      }
+      return qb(null, null) as ReturnType<typeof supabase.from>;
+    });
+    vi.mocked(supabase.auth.getUser).mockResolvedValue({ data: { user: { id: "u1" } } } as never);
+    await expect(actualizarEstadoPedido("p1", "listo")).resolves.toBeUndefined();
   });
 });

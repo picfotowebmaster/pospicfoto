@@ -720,23 +720,25 @@ function PedidoFila({
                 {pagado ? "Sin RFC" : "Sin pago"}
               </span>
             ))}
-          <select
-            value={pedido.estado}
-            disabled={cambiando}
-            onChange={(e) => {
-              if (e.target.value !== pedido.estado) {
-                onCambiarEstado(e.target.value);
-              }
-            }}
-            className="text-xs border border-gray-300 rounded px-1 py-0.5 bg-white text-gray-600 cursor-pointer"
-            title="Cambiar estado"
-          >
-            {ESTADOS_PEDIDO.filter((e) => e.value !== "cancelado").map((e) => (
-              <option key={e.value} value={e.value}>
-                {e.label}
-              </option>
-            ))}
-          </select>
+          {pedido.estado !== "cancelado" && (
+            <select
+              value={pedido.estado}
+              disabled={cambiando}
+              onChange={(e) => {
+                if (e.target.value !== pedido.estado) {
+                  onCambiarEstado(e.target.value);
+                }
+              }}
+              className="text-xs border border-gray-300 rounded px-1 py-0.5 bg-white text-gray-600 cursor-pointer"
+              title="Cambiar estado"
+            >
+              {ESTADOS_PEDIDO.filter((e) => e.value !== "cancelado").map((e) => (
+                <option key={e.value} value={e.value}>
+                  {e.label}
+                </option>
+              ))}
+            </select>
+          )}
           {puedeCancelar && (
             <button
               type="button"

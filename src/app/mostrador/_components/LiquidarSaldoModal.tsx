@@ -5,11 +5,13 @@ import { Button } from "@/components/ui/Button";
 import { PagosEditor } from "./PagosEditor";
 import { validarPagos } from "@/lib/utils/pagos";
 import type { PagoDraft } from "@/lib/supabase/types";
+import type { PedidoPendienteVenta } from "@/lib/utils/pedido";
 
 interface LiquidarSaldoModalProps {
   numeroPedido?: string | null;
   clienteNombre: string;
   saldo: number;
+  pedidosPendientes?: PedidoPendienteVenta[];
   onConfirm: (pagos: PagoDraft[]) => Promise<void>;
   onClose: () => void;
 }
@@ -18,6 +20,7 @@ export function LiquidarSaldoModal({
   numeroPedido,
   clienteNombre,
   saldo,
+  pedidosPendientes = [],
   onConfirm,
   onClose,
 }: LiquidarSaldoModalProps) {
@@ -74,12 +77,39 @@ export function LiquidarSaldoModal({
         <div className="p-5 space-y-4">
           <div className="bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800 rounded-xl p-4 text-center">
             <p className="text-xs font-medium text-amber-700 dark:text-amber-300 uppercase tracking-wide">
-              Saldo a cobrar
+              Saldo total de la venta
             </p>
             <p className="text-3xl font-bold text-amber-700 dark:text-amber-300 mt-1">
               ${saldo.toFixed(2)}
             </p>
+            {pedidosPendientes.length > 1 && (
+              <p className="text-xs text-amber-700 dark:text-amber-300 mt-2">
+                Se liquidarán los {pedidosPendientes.length} tickets pendientes
+                de esta venta.
+              </p>
+            )}
           </div>
+
+          {pedidosPendientes.length > 1 && (
+            <div className="border border-amber-200 dark:border-amber-800 rounded-xl p-3 space-y-1.5">
+              <p className="text-[11px] font-semibold text-gray-500 dark:text-gray-400 uppercase tracking-wide">
+                Tickets incluidos
+              </p>
+              {pedidosPendientes.map((pedido) => (
+                <div
+                  key={pedido.id}
+                  className="flex items-center justify-between gap-2 text-xs"
+                >
+                  <span className="font-mono text-gray-700 dark:text-gray-300">
+                    {pedido.numeroPedido || pedido.id.slice(0, 8)}
+                  </span>
+                  <span className="font-semibold text-gray-900 dark:text-gray-100">
+                    ${pedido.saldo.toFixed(2)}
+                  </span>
+                </div>
+              ))}
+            </div>
+          )}
 
           <div>
             <label className="block text-xs font-medium text-gray-500 dark:text-gray-400 mb-1">
@@ -89,8 +119,8 @@ export function LiquidarSaldoModal({
           </div>
 
           <p className="text-[11px] text-gray-500 dark:text-gray-400">
-            Se registrará el saldo y el ticket mostrará el pago completo con el
-            mismo número de pedido.
+            Se registrará el saldo total de la venta y todos los tickets
+            pendientes quedarán liquidados.
           </p>
 
           {error && (

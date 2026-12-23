@@ -93,3 +93,71 @@ export function formatFechaEntrega(
     },
   );
 }
+
+export interface PedidoPendienteVenta {
+  id: string;
+  numeroPedido: string | null;
+  total: number;
+  anticipo: number;
+  saldo: number;
+}
+
+export interface ResumenSaldoVenta {
+  facturaNumero: string;
+  clienteNombre: string;
+  pedidosPendientes: PedidoPendienteVenta[];
+  totalTicketsVenta: number;
+  saldoTotal: number;
+}
+
+type PedidoSaldoLike = {
+  id: string;
+  numero_pedido?: string | null;
+  factura_numero?: string | null;
+  cliente_nombre?: string | null;
+  estado?: string | null;
+  total?: number | null;
+  anticipo?: number | null;
+  saldo_cobrado?: boolean | null;
+};
+
+function redondearSaldo(valor: number): number {
+  return Math.round((Number(valor) || 0) * 100) / 100;
+}
+
+export function calcularResumenSaldoVenta(
+  pedidos: PedidoSaldoLike[],
+  opciones: { clienteNombre?: string; facturaNumero?: string } = {},
+): ResumenSaldoVenta {
+  const activos = pedidos.filter((pedido) => pedido.estado !== "cancelado");
+  const pedidosPendientes = activos
+    .filter((pedido) => !pedido.saldo_cobrado)
+    .map((pedido) => {
+      const total = redondearSaldo(Number(pedido.total ?? 0));
+      const anticipo = redondearSaldo(Number(pedido.anticipo ?? 0));
+      return {
+        id: pedido.id,
+        numeroPedido: pedido.numero_pedido ?? null,
+        total,
+        anticipo,
+        saldo: Math.max(0, redondearSaldo(total - anticipo)),
+      };
+    })
+    .filter((pedido) => pedido.saldo > 0.01);
+
+  return {
+    facturaNumero:
+      opciones.facturaNumero ||
+      pedidos.find((pedido) => pedido.factura_numero)?.factura_numero ||
+      "",
+    clienteNombre:
+      opciones.clienteNombre ||
+      pedidos.find((pedido) => pedido.cliente_nombre)?.cliente_nombre ||
+      "",
+    pedidosPendientes,
+    totalTicketsVenta: activos.length,
+    saldoTotal: redondearSaldo(
+      pedidosPendientes.reduce((suma, pedido) => suma + pedido.saldo, 0),
+    ),
+  };
+}

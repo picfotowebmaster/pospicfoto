@@ -7,6 +7,7 @@ import {
   formatAttrs,
   elapsedFromTime,
   redondearA30Min,
+  calcularResumenSaldoVenta,
 } from "./pedido";
 
 describe("getSlaLevel", () => {
@@ -117,5 +118,57 @@ describe("elapsedFromTime", () => {
     expect(elapsedFromTime("2026-06-01T11:30:00")).toBe("30 min");
     expect(elapsedFromTime("2026-06-01T08:00:00")).toBe("4 h");
     expect(elapsedFromTime("2026-05-30T12:00:00")).toBe("2 d");
+  });
+});
+
+describe("calcularResumenSaldoVenta", () => {
+  it("suma saldos pendientes de todos los tickets activos", () => {
+    const resumen = calcularResumenSaldoVenta([
+      {
+        id: "p1",
+        numero_pedido: "PIC-1",
+        factura_numero: "VTA-1",
+        cliente_nombre: "Cliente",
+        estado: "pendiente",
+        total: 100,
+        anticipo: 50,
+        saldo_cobrado: false,
+      },
+      {
+        id: "p2",
+        numero_pedido: "PIC-2",
+        factura_numero: "VTA-1",
+        cliente_nombre: "Cliente",
+        estado: "pendiente",
+        total: 200,
+        anticipo: 50,
+        saldo_cobrado: false,
+      },
+      {
+        id: "p3",
+        numero_pedido: "PIC-3",
+        factura_numero: "VTA-1",
+        cliente_nombre: "Cliente",
+        estado: "pendiente",
+        total: 80,
+        anticipo: 80,
+        saldo_cobrado: false,
+      },
+      {
+        id: "p4",
+        numero_pedido: "PIC-4",
+        factura_numero: "VTA-1",
+        cliente_nombre: "Cliente",
+        estado: "cancelado",
+        total: 60,
+        anticipo: 0,
+        saldo_cobrado: false,
+      },
+    ]);
+
+    expect(resumen.saldoTotal).toBe(200);
+    expect(resumen.pedidosPendientes.map((p) => p.id)).toEqual(["p1", "p2"]);
+    expect(resumen.totalTicketsVenta).toBe(3);
+    expect(resumen.facturaNumero).toBe("VTA-1");
   });
 });

@@ -115,6 +115,13 @@ describe("advancePedido", () => {
     await expect(advancePedido("p1")).rejects.toThrow("Pedido no encontrado");
   });
 
+  it("no permite avanzar un pedido cancelado", async () => {
+    vi.mocked(supabase.from).mockReturnValue(
+      qb("single", { area_actual: "mostrador", ruta: "R1", estado: "cancelado" }) as ReturnType<typeof supabase.from>,
+    );
+    await expect(advancePedido("p1")).rejects.toThrow("No se puede mover un pedido cancelado.");
+  });
+
   it("requiere destino en rutas multiples", async () => {
     let fromCalls = 0;
     vi.mocked(supabase.from).mockImplementation(() => {
@@ -239,5 +246,20 @@ describe("regresarPedido", () => {
       return qb("single", null, new Error("not found")) as ReturnType<typeof supabase.from>;
     });
     await expect(regresarPedido("p1")).rejects.toThrow("Pedido no encontrado");
+  });
+
+  it("no permite regresar un pedido cancelado", async () => {
+    let fromCalls = 0;
+    vi.mocked(supabase.from).mockImplementation(() => {
+      fromCalls++;
+      if (fromCalls === 1) return {
+        select: vi.fn().mockReturnThis(), eq: vi.fn().mockReturnThis(),
+        order: vi.fn().mockReturnThis(), limit: vi.fn().mockResolvedValue({
+          data: [{ from_area: "mostrador" }], error: null,
+        }),
+      } as ReturnType<typeof supabase.from>;
+      return qb("single", { area_actual: "listo", estado: "cancelado" }) as ReturnType<typeof supabase.from>;
+    });
+    await expect(regresarPedido("p1")).rejects.toThrow("No se puede mover un pedido cancelado.");
   });
 });

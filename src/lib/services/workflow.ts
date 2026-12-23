@@ -67,11 +67,15 @@ export async function advancePedido(
 ): Promise<PedidoMovimiento> {
   const { data: pedido, error: pedidoErr } = await supabase
     .from("pedidos")
-    .select("area_actual, ruta")
+    .select("area_actual, ruta, estado")
     .eq("id", pedidoId)
     .single();
 
   if (pedidoErr || !pedido) throw new Error("Pedido no encontrado");
+
+  if ((pedido as { estado?: string | null }).estado === "cancelado") {
+    throw new Error("No se puede mover un pedido cancelado.");
+  }
 
   const currentArea = pedido.area_actual as string;
   const ruta = pedido.ruta as string;
@@ -196,11 +200,15 @@ export async function regresarPedido(
 
   const { data: pedido, error: pedidoErr } = await supabase
     .from("pedidos")
-    .select("area_actual")
+    .select("area_actual, estado")
     .eq("id", pedidoId)
     .single();
 
   if (pedidoErr || !pedido) throw new Error("Pedido no encontrado");
+
+  if ((pedido as { estado?: string | null }).estado === "cancelado") {
+    throw new Error("No se puede mover un pedido cancelado.");
+  }
 
   return movePedido(pedidoId, pedido.area_actual, areaAnterior, null);
 }

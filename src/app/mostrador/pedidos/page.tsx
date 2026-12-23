@@ -13,7 +13,10 @@ import { ModalCancelarPedido } from "@/components/pedidos/ModalCancelarPedido";
 import { useHistorialPedidos } from "@/lib/hooks/useHistorialPedidos";
 import { useAuth } from "@/lib/hooks/useAuth";
 import { useOffline } from "@/lib/offline/useOffline";
-import { liquidarSaldoConPagos } from "@/lib/services/pedidos";
+import {
+  liquidarSaldoConPagos,
+  obtenerResumenSaldoVenta,
+} from "@/lib/services/pedidos";
 import { vendedoresParaFiltro } from "@/lib/services/vendedores";
 import { ESTADOS_PEDIDO } from "@/lib/utils/constantes";
 import {
@@ -23,6 +26,7 @@ import {
 } from "@/lib/utils/cancelacion";
 import { cancelarVenta } from "@/lib/services/pedidos";
 import type { PagoDraft, Pedido } from "@/lib/supabase/types";
+import type { ResumenSaldoVenta } from "@/lib/utils/pedido";
 
 function formatearFecha(fecha: string): string {
   const d = new Date(`${fecha}T00:00:00`);
@@ -50,13 +54,15 @@ export default function PedidosMostradorPage() {
   const router = useRouter();
   const { session, profile, perfilCargando } = useAuth();
   const { isOnline } = useOffline();
-  const { showSuccess } = useToast();
+  const { showSuccess, showError } = useToast();
   const verTodos = profile?.rol === "admin" || profile?.rol === "superadmin";
   const restringir = !verTodos;
   const sinSucursal =
     !perfilCargando && restringir && !profile?.sucursal_id;
   const habilitado = !perfilCargando && !sinSucursal;
   const [liquidando, setLiquidando] = useState<Pedido | null>(null);
+  const [resumenLiquidando, setResumenLiquidando] =
+    useState<ResumenSaldoVenta | null>(null);
   const [cancelando, setCancelando] = useState<Pedido | null>(null);
   const {
     pedidos,
@@ -78,12 +84,34 @@ export default function PedidosMostradorPage() {
     habilitado,
   });
 
+  async function abrirLiquidacion(pedido: Pedido) {
+    try {
+      const resumen = await obtenerResumenSaldoVenta(pedido.id);
+      if (resumen.saldoTotal <= 0.01) {
+        showError("La venta ya no tiene saldo pendiente.");
+        recargar();
+        return;
+      }
+      setResumenLiquidando(resumen);
+      setLiquidando(pedido);
+    } catch (err) {
+      showError(
+        err instanceof Error ? err.message : "No se pudo consultar el saldo.",
+      );
+    }
+  }
+
+  function cerrarLiquidacion() {
+    setLiquidando(null);
+    setResumenLiquidando(null);
+  }
+
   async function confirmarLiquidacion(pagos: PagoDraft[]) {
     if (!liquidando) return;
     const numero = liquidando.numero_pedido || liquidando.id;
     await liquidarSaldoConPagos(liquidando.id, pagos, session?.user.id ?? null);
-    setLiquidando(null);
-    showSuccess("Saldo liquidado. Ticket actualizado.");
+    cerrarLiquidacion();
+    showSuccess("Venta liquidada. Tickets actualizados.");
     router.push(`/mostrador/ticket/${numero}`);
   }
 
@@ -255,9 +283,9 @@ export default function PedidosMostradorPage() {
                               {!saldoPagado && p.estado !== "cancelado" && (
                                 <button
                                   type="button"
-                                  onClick={() => setLiquidando(p)}
+                                  onClick={() => abrirLiquidacion(p)}
                                   className="text-xs rounded px-1.5 py-0.5 transition-colors cursor-pointer font-medium text-emerald-600 hover:text-emerald-800 hover:bg-emerald-50"
-                                  title="Liquidar saldo"
+                                  title="Liquidar saldo de la venta completa"
                                 >
                                   Liquidar
                                 </button>
@@ -355,13 +383,14 @@ export default function PedidosMostradorPage() {
         }}
       />
 
-      {liquidando && (
+      {liquidando && resumenLiquidando && (
         <LiquidarSaldoModal
           numeroPedido={liquidando.numero_pedido}
-          clienteNombre={liquidando.cliente_nombre}
-          saldo={Math.max(0, liquidando.total - liquidando.anticipo)}
+          clienteNombre={resumenLiquidando.clienteNombre || liquidando.cliente_nombre}
+          saldo={resumenLiquidando.saldoTotal}
+          pedidosPendientes={resumenLiquidando.pedidosPendientes}
           onConfirm={confirmarLiquidacion}
-          onClose={() => setLiquidando(null)}
+          onClose={cerrarLiquidacion}
         />
       )}
     </div>

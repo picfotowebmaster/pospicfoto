@@ -444,9 +444,33 @@ export function filasMovimientosContables(
     movimiento.facturaEstado ?? "",
   ]);
 
-  const totalImporte = movimientos.reduce(
-    (suma, movimiento) => suma + Number(movimiento.importe ?? 0),
-    0,
+  const totalImporte = redondear2(
+    movimientos.reduce(
+      (suma, movimiento) => suma + Number(movimiento.importe ?? 0),
+      0,
+    ),
+  );
+  const totalBruto = redondear2(
+    movimientos
+      .filter((movimiento) => movimiento.tipo !== "Reembolso")
+      .reduce((suma, movimiento) => suma + Number(movimiento.importe ?? 0), 0),
+  );
+  const totalCanceladas = redondear2(
+    movimientos
+      .filter(
+        (movimiento) =>
+          movimiento.tipo !== "Reembolso" &&
+          movimiento.estado === "cancelado",
+      )
+      .reduce((suma, movimiento) => suma + Number(movimiento.importe ?? 0), 0),
+  );
+  const totalReembolsos = redondear2(
+    movimientos
+      .filter((movimiento) => movimiento.tipo === "Reembolso")
+      .reduce(
+        (suma, movimiento) => suma + Math.abs(Number(movimiento.importe ?? 0)),
+        0,
+      ),
   );
 
   return [
@@ -454,5 +478,14 @@ export function filasMovimientosContables(
     encabezado,
     ...filas,
     filaTotales(encabezado.length, 11, totalImporte),
+    [],
+    ["Cobrado bruto", dinero(totalBruto)],
+    ["Ventas canceladas", dinero(totalCanceladas)],
+    ["Reembolsos", dinero(totalReembolsos)],
+    ["Cobrado neto", dinero(totalImporte)],
+    [
+      "Nota: las ventas canceladas permanecen en caja hasta registrar el reembolso",
+      "",
+    ],
   ];
 }

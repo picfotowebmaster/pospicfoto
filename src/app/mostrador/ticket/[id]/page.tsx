@@ -22,13 +22,13 @@ import {
 } from "@/lib/utils/cancelacion";
 import { pedidoPagado } from "@/lib/utils/fiscal";
 import { fetchEntidadesPorIds } from "@/lib/services/entidadesEmisoras";
+import { calcularResumenSaldoVenta } from "@/lib/utils/pedido";
 import { facturacionHabilitada } from "@/lib/config/features";
 import {
   idsVendedoresUnicos,
   resolverNombresVendedor,
   type PerfilVendedor,
 } from "@/lib/utils/vendedorTicket";
-import { resumenMetodoPago } from "@/lib/utils/pagos";
 import type {
   EntidadEmisora,
   PagoDraft,
@@ -196,13 +196,21 @@ export default function TicketPage() {
     pedidos[0]?.factura_xml_url || facturaInfo?.xmlUrl || null;
 
   const pedidoPrincipal = pedidos[0];
-  const pagado = pedidoPrincipal ? pedidoPagado(pedidoPrincipal) : false;
+  const resumenVenta = calcularResumenSaldoVenta(pedidos, {
+    clienteNombre: pedidoPrincipal?.cliente_nombre ?? "",
+    facturaNumero:
+      pedidoPrincipal?.factura_numero || pedidoPrincipal?.numero_pedido || "",
+  });
+  const saldoPendiente = resumenVenta.saldoTotal;
+  const pagado =
+    pedidos.length > 0 &&
+    saldoPendiente <= 0.01 &&
+    pedidos.every(
+      (pedido) => pedido.estado === "cancelado" || pedidoPagado(pedido),
+    );
   const requiereFactura = Boolean(pedidoPrincipal?.requiere_factura);
   const tieneRfc = Boolean(pedidoPrincipal?.cliente_rfc);
   const enGlobal = Boolean(pedidoPrincipal?.factura_global_id);
-  const saldoPendiente = pedidoPrincipal
-    ? Math.max(0, pedidoPrincipal.total - pedidoPrincipal.anticipo)
-    : 0;
   const perfilCancelacion = {
     rol: profile?.rol ?? null,
     sucursal_id: profile?.sucursal_id ?? null,
@@ -218,51 +226,47 @@ export default function TicketPage() {
   )?.razon;
 
   const puedeLiquidar =
-    pedidos.length === 1 &&
-    Boolean(pedidoPrincipal) &&
-    pedidoPrincipal?.estado !== "cancelado" &&
-    !pedidoPrincipal?.saldo_cobrado &&
-    saldoPendiente > 0.01;
+    Boolean(pedidoPrincipal) && saldoPendiente > 0.01;
 
   async function handleLiquidar(pagos: PagoDraft[]) {
     if (!pedidoPrincipal) return;
     const cobradoPorId = session?.user.id ?? null;
     await liquidarSaldoConPagos(pedidoPrincipal.id, pagos, cobradoPorId);
 
-    const ahora = new Date().toISOString();
-    const metodoPrincipal = resumenMetodoPago(pagos);
-    const pagosSaldo = pagos.map((pago, index) => ({
-      id: `${pedidoPrincipal.id}-saldo-${index}`,
-      pedido_id: pedidoPrincipal.id,
-      tipo: "saldo" as const,
-      metodo_pago: pago.metodo,
-      monto: pago.monto,
-      cobrado_por: cobradoPorId,
-      cobrado_en: ahora,
-    }));
+    const facturaNumero = pedidoPrincipal.factura_numero;
+    if (facturaNumero) {
+      const { data } = await supabase
+        .from("pedidos")
+        .select("*, detalle_pedidos(*), pagos_pedido(*)")
+        .eq("factura_numero", facturaNumero)
+        .order("created_at", { ascending: true });
+      if (data && data.length > 0) {
+        setPedidos(data as Pedido[]);
+        setLiquidando(false);
+        showSuccess("Venta liquidada. Tickets actualizados.");
+        return;
+      }
+    }
 
+    const pendientes = new Set(
+      resumenVenta.pedidosPendientes.map((pedido) => pedido.id),
+    );
     setPedidos((prev) =>
       prev.map((pedido) =>
-        pedido.id === pedidoPrincipal.id
+        pendientes.has(pedido.id)
           ? {
               ...pedido,
               saldo_cobrado: true,
-              saldo_metodo_pago: metodoPrincipal,
-              saldo_cobrado_en: ahora,
+              saldo_metodo_pago: pagos[0]?.metodo ?? null,
+              saldo_cobrado_en: new Date().toISOString(),
               saldo_cobrado_por: cobradoPorId,
-              fecha_pago_total: ahora,
-              pagos_pedido: [
-                ...(pedido.pagos_pedido ?? []).filter(
-                  (pago) => pago.tipo !== "saldo",
-                ),
-                ...pagosSaldo,
-              ],
+              fecha_pago_total: new Date().toISOString(),
             }
           : pedido,
       ),
     );
     setLiquidando(false);
-    showSuccess("Saldo liquidado. Ticket actualizado.");
+    showSuccess("Venta liquidada. Tickets actualizados.");
   }
 
   if (cargando) {
@@ -355,22 +359,24 @@ export default function TicketPage() {
         </div>
       )}
 
-      {pedidos.length === 1 &&
-        saldoPendiente > 0.01 &&
-        pedidoPrincipal?.estado !== "cancelado" && (
-          <div className="mb-4 w-full max-w-[72mm] no-print">
-            {pedidoPrincipal?.saldo_cobrado ? (
-              <p className="text-center text-sm font-semibold text-green-700 bg-green-50 border border-green-200 rounded-lg p-3">
-                <i className="fas fa-check-circle mr-1" />
-                Pagado. Puedes imprimir el ticket actualizado.
-              </p>
-            ) : (
-              <p className="text-center text-sm font-semibold text-amber-700 bg-amber-50 border border-amber-200 rounded-lg p-3">
-                Pendiente: ${saldoPendiente.toFixed(2)}
-              </p>
-            )}
-          </div>
-        )}
+      {pedidos.length > 0 && resumenVenta.totalTicketsVenta > 0 && (
+        <div className="mb-4 w-full max-w-[72mm] no-print">
+          {saldoPendiente > 0.01 ? (
+            <p className="text-center text-sm font-semibold text-amber-700 bg-amber-50 border border-amber-200 rounded-lg p-3">
+              Pendiente
+              {resumenVenta.pedidosPendientes.length > 1
+                ? ` de ${resumenVenta.pedidosPendientes.length} tickets`
+                : ""}
+              : ${saldoPendiente.toFixed(2)}
+            </p>
+          ) : (
+            <p className="text-center text-sm font-semibold text-green-700 bg-green-50 border border-green-200 rounded-lg p-3">
+              <i className="fas fa-check-circle mr-1" />
+              Pagado. Puedes imprimir el ticket actualizado.
+            </p>
+          )}
+        </div>
+      )}
 
       {(facturacionHabilitada() || uuidActual) && (
       <div className="mb-4 w-full max-w-[72mm] no-print flex flex-col gap-2">
@@ -510,8 +516,11 @@ export default function TicketPage() {
       {liquidando && pedidoPrincipal && (
         <LiquidarSaldoModal
           numeroPedido={pedidoPrincipal.numero_pedido}
-          clienteNombre={pedidoPrincipal.cliente_nombre}
+          clienteNombre={
+            resumenVenta.clienteNombre || pedidoPrincipal.cliente_nombre
+          }
           saldo={saldoPendiente}
+          pedidosPendientes={resumenVenta.pedidosPendientes}
           onConfirm={handleLiquidar}
           onClose={() => setLiquidando(false)}
         />

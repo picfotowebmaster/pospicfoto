@@ -23,6 +23,10 @@ import {
   resumenMetodoPago,
   sumarPagos,
 } from "../utils/pagos";
+import {
+  calcularResumenSaldoVenta,
+  type ResumenSaldoVenta,
+} from "../utils/pedido";
 
 function pagosParaAnticipo(draft: {
   anticipo: number;
@@ -735,11 +739,17 @@ export async function actualizarEstadoPedido(
 
   const { data: pedido, error: fetchErr } = await supabase
     .from("pedidos")
-    .select("area_actual")
+    .select("area_actual, estado")
     .eq("id", id)
     .single();
 
   if (fetchErr || !pedido) throw new Error("Pedido no encontrado");
+
+  if ((pedido as { estado?: string | null }).estado === "cancelado") {
+    throw new Error(
+      "No se puede cambiar el estado de un pedido cancelado.",
+    );
+  }
 
   const oldArea = pedido.area_actual as string;
   const newArea = ESTADO_A_AREA[estado] ?? oldArea;
@@ -993,31 +1003,72 @@ export async function liquidarSaldoConPagos(
   if (error) throw error;
 }
 
+type PedidoSaldoLike = {
+  id: string;
+  numero_pedido?: string | null;
+  factura_numero?: string | null;
+  cliente_nombre?: string | null;
+  estado?: string | null;
+  total?: number | null;
+  anticipo?: number | null;
+  saldo_cobrado?: boolean | null;
+};
+
+const CAMPOS_SALDO_VENTA =
+  "id, numero_pedido, factura_numero, cliente_nombre, estado, total, anticipo, saldo_cobrado";
+
+export async function obtenerResumenSaldoVenta(
+  pedidoId: string,
+): Promise<ResumenSaldoVenta> {
+  const { data: ancla, error } = await supabase
+    .from("pedidos")
+    .select(CAMPOS_SALDO_VENTA)
+    .eq("id", pedidoId)
+    .maybeSingle();
+
+  if (error) throw error;
+  if (!ancla) throw new Error("Pedido no encontrado");
+
+  const facturaNumero = (ancla.factura_numero ?? "").trim();
+  let pedidosVenta: PedidoSaldoLike[] = [ancla];
+
+  if (facturaNumero) {
+    const { data: filas, error: grupoError } = await supabase
+      .from("pedidos")
+      .select(CAMPOS_SALDO_VENTA)
+      .eq("factura_numero", facturaNumero)
+      .order("created_at", { ascending: true })
+      .order("id", { ascending: true });
+
+    if (grupoError) throw grupoError;
+    if (filas && filas.length > 0) {
+      pedidosVenta = filas;
+    }
+  }
+
+  return calcularResumenSaldoVenta(pedidosVenta, {
+    clienteNombre: ancla.cliente_nombre ?? "",
+    facturaNumero:
+      facturaNumero || ancla.numero_pedido || ancla.id,
+  });
+}
+
 export async function liquidarSaldo(
   id: string,
   metodo: MetodoPago,
   cobradoPorId: string | null,
 ): Promise<void> {
-  const { data: pedido, error } = await supabase
-    .from("pedidos")
-    .select("total, anticipo, saldo_cobrado")
-    .eq("id", id)
-    .maybeSingle();
+  const resumen = await obtenerResumenSaldoVenta(id);
 
-  if (error) throw error;
-  if (!pedido || pedido.saldo_cobrado) {
-    throw new Error("El saldo ya fue cobrado o el pedido no existe.");
+  if (resumen.saldoTotal <= 0.01) {
+    throw new Error("El saldo ya fue cobrado o la venta no tiene saldo pendiente.");
   }
 
-  const saldo = redondear2(
-    Math.max(0, Number(pedido.total ?? 0) - Number(pedido.anticipo ?? 0)),
+  await liquidarSaldoConPagos(
+    id,
+    [{ metodo, monto: resumen.saldoTotal }],
+    cobradoPorId,
   );
-
-  if (saldo <= 0.01) {
-    throw new Error("El pedido no tiene saldo pendiente.");
-  }
-
-  await liquidarSaldoConPagos(id, [{ metodo, monto: saldo }], cobradoPorId);
 }
 
 export async function actualizarPrioridad(

@@ -21,6 +21,7 @@ const pedido = {
   factura_uuid: null,
   factura_estado: null,
   factura_fecha: null,
+  reembolso_metodo: null,
 };
 
 const pedidoAnterior = {
@@ -190,6 +191,30 @@ describe("obtenerPedidosReporte", () => {
       p_marca_id: null,
     });
     expect(supabase.from).not.toHaveBeenCalled();
+    expect(resultado).toEqual([pedido]);
+  });
+
+  it("usa la consulta paginada si el RPC no devuelve el método del reembolso", async () => {
+    const sinMetodo = { ...pedido } as Record<string, unknown>;
+    delete sinMetodo.reembolso_metodo;
+    vi.mocked(supabase.rpc).mockResolvedValue({
+      data: [sinMetodo],
+      error: null,
+    } as never);
+    const pedidosBuilder = crearBuilder({ data: [pedido], error: null });
+    const pagosBuilder = crearBuilder({ data: [], error: null });
+    vi.mocked(supabase.from).mockImplementation((tabla: string) =>
+      tabla === "pagos_pedido"
+        ? comoFrom(pagosBuilder)
+        : comoFrom(pedidosBuilder),
+    );
+
+    const resultado = await obtenerPedidosReporte({
+      desde: "2026-11-01",
+      hasta: "2026-11-30",
+    });
+
+    expect(supabase.from).toHaveBeenCalledWith("pedidos");
     expect(resultado).toEqual([pedido]);
   });
 

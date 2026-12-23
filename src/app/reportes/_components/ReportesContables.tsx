@@ -10,6 +10,7 @@ import { useAuth } from "@/lib/hooks/useAuth";
 import { useReportesContables } from "@/lib/hooks/useReportesContables";
 import { descargarCSV } from "@/lib/utils/csv";
 import { etiquetaVendedor } from "@/lib/services/vendedores";
+import { registrarReembolso } from "@/lib/services/pedidos";
 import { METODOS_PAGO, NOMBRE_EMPRESA } from "@/lib/utils/constantes";
 import { esAdminRol } from "@/lib/utils/roles";
 import {
@@ -674,6 +675,11 @@ export function ReportesContables({
                       puedeVerTodo && (!sucursalEfectiva || !marcaEfectiva)
                     }
                     puedeVerPedido={esAdminRol(rol)}
+                    puedeRegistrarReembolso={esAdminRol(rol)}
+                    onRegistrarReembolso={async (reembolso, metodo) => {
+                      await registrarReembolso(reembolso.id, null, metodo);
+                      recargar();
+                    }}
                   />
 
                   {metodoAplicaEfectivo && filtrosEfectivoActivos && (

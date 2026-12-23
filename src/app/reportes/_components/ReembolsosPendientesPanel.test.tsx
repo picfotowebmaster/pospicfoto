@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { render, screen } from "@testing-library/react";
+import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { ReembolsosPendientesPanel } from "./ReembolsosPendientesPanel";
 import type { ReembolsoPendiente } from "@/lib/utils/reportesContables";
@@ -110,5 +110,45 @@ describe("ReembolsosPendientesPanel", () => {
       screen.getByRole("button", { name: /Mostrar todos \(12\)/i }),
     );
     expect(screen.getByText("Cliente 12")).toBeInTheDocument();
+  });
+
+  it("registra el reembolso directamente desde el panel", async () => {
+    const user = userEvent.setup();
+    const onRegistrarReembolso = vi.fn().mockResolvedValue(undefined);
+
+    render(
+      <ReembolsosPendientesPanel
+        reembolsos={[reembolso()]}
+        total={120}
+        cargando={false}
+        error={null}
+        puedeVerPedido
+        puedeRegistrarReembolso
+        onRegistrarReembolso={onRegistrarReembolso}
+      />,
+    );
+
+    await user.click(
+      screen.getByRole("button", {
+        name: /Registrar reembolso PIC-PAL-00100/i,
+      }),
+    );
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
+
+    await user.selectOptions(
+      screen.getByLabelText(/Método del reembolso/i),
+      "Tarjeta",
+    );
+    await user.click(
+      screen.getByRole("button", { name: /Marcar reembolso realizado/i }),
+    );
+
+    expect(onRegistrarReembolso).toHaveBeenCalledWith(
+      expect.objectContaining({ id: "r1" }),
+      "Tarjeta",
+    );
+    await waitFor(() => {
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    });
   });
 });
