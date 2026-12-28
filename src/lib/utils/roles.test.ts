@@ -8,6 +8,7 @@ import {
   puedeVerReportesCompletos,
   esRolProduccion,
   puedeVerIngresos,
+  puedeOperarFacturacion,
   rutaInicioPorRol,
 } from "./roles";
 
@@ -111,6 +112,17 @@ describe("puedeVerIngresos", () => {
     expect(puedeVerIngresos("taller")).toBe(false);
     expect(puedeVerIngresos("contador")).toBe(false);
     expect(puedeVerIngresos(null)).toBe(false);
+  });
+});
+
+describe("puedeOperarFacturacion", () => {
+  it("solo admin y superadmin pueden operar facturación", () => {
+    expect(puedeOperarFacturacion("admin")).toBe(true);
+    expect(puedeOperarFacturacion("superadmin")).toBe(true);
+    expect(puedeOperarFacturacion("contador")).toBe(false);
+    expect(puedeOperarFacturacion("mostrador")).toBe(false);
+    expect(puedeOperarFacturacion("diseno")).toBe(false);
+    expect(puedeOperarFacturacion(null)).toBe(false);
   });
 });
 

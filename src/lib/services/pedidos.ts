@@ -16,6 +16,7 @@ import { upsertHistorial } from "./historial";
 import { guardarClienteFiscal } from "./clientesFiscales";
 import { guardarCliente } from "./clientes";
 import { fechaNegocio, horaNegocio } from "../utils/fechas";
+import { normalizarRfc, validarDatosFiscales } from "../utils/fiscal";
 import {
   normalizarPagos,
   redondear2,
@@ -940,6 +941,66 @@ export async function actualizarPedido(
   await Promise.all(
     data.lineas.map((l) => upsertHistorial(l.producto_nombre, l.atributos).catch(() => {})),
   );
+}
+
+export interface DatosFiscalesPedidoActualizacion {
+  cliente_rfc: string;
+  cliente_razon_social: string;
+  cliente_regimen_fiscal: string;
+  cliente_uso_cfdi: string;
+  cliente_cp_fiscal: string;
+  cliente_email: string;
+  cliente_telefono?: string;
+}
+
+export async function actualizarDatosFiscalesPedido(
+  pedidoId: string,
+  datos: DatosFiscalesPedidoActualizacion,
+): Promise<void> {
+  const rfc = normalizarRfc(datos.cliente_rfc);
+  const datosNormalizados = {
+    ...datos,
+    cliente_rfc: rfc,
+    cliente_razon_social: datos.cliente_razon_social.trim(),
+    cliente_regimen_fiscal: datos.cliente_regimen_fiscal.trim(),
+    cliente_uso_cfdi: datos.cliente_uso_cfdi.trim(),
+    cliente_cp_fiscal: datos.cliente_cp_fiscal.trim(),
+    cliente_email: datos.cliente_email.trim(),
+  };
+
+  const errores = validarDatosFiscales(datosNormalizados);
+  if (errores.length > 0) {
+    throw new Error(`Datos fiscales incompletos: ${errores.join(", ")}`);
+  }
+
+  const { error } = await supabase
+    .from("pedidos")
+    .update({
+      requiere_factura: true,
+      cliente_rfc: datosNormalizados.cliente_rfc,
+      cliente_razon_social: datosNormalizados.cliente_razon_social,
+      cliente_regimen_fiscal: datosNormalizados.cliente_regimen_fiscal,
+      cliente_uso_cfdi: datosNormalizados.cliente_uso_cfdi,
+      cliente_cp_fiscal: datosNormalizados.cliente_cp_fiscal,
+      cliente_email: datosNormalizados.cliente_email,
+    })
+    .eq("id", pedidoId);
+
+  if (error) throw error;
+
+  await guardarClienteFiscal({
+    requiere_factura: true,
+    cliente_rfc: datosNormalizados.cliente_rfc,
+    cliente_razon_social: datosNormalizados.cliente_razon_social,
+    cliente_regimen_fiscal: datosNormalizados.cliente_regimen_fiscal,
+    cliente_uso_cfdi: datosNormalizados.cliente_uso_cfdi,
+    cliente_cp_fiscal: datosNormalizados.cliente_cp_fiscal,
+    cliente_email: datosNormalizados.cliente_email,
+    email: datosNormalizados.cliente_email,
+    telefono: datos.cliente_telefono,
+  }).catch((err) => {
+    console.error("No se pudieron guardar los datos fiscales del cliente", err);
+  });
 }
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any

@@ -7,14 +7,17 @@ import {
   MOTIVOS_CANCELACION,
 } from "@/lib/services/facturemosyaCancelacion";
 import { formatearErrorCancelacion } from "@/lib/services/facturemosyaErrores";
-import { resolverConfigFacturacion } from "@/lib/services/facturacionConfig";
+import {
+  resolverConfigFacturacion,
+  validarConfigFacturacion,
+} from "@/lib/services/facturacionConfig";
+import { puedeOperarFacturacion } from "@/lib/utils/roles";
 import type { EntidadEmisora } from "@/lib/supabase/types";
 import {
   facturacionHabilitada,
   MENSAJE_FACTURACION_DESHABILITADA,
 } from "@/lib/config/features";
 
-const ROLES_PERMITIDOS = ["admin", "superadmin", "contador"];
 const UUID_RE =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -61,7 +64,7 @@ export async function POST(request: NextRequest) {
     .eq("id", user.id)
     .single();
 
-  if (!profile || !ROLES_PERMITIDOS.includes(profile.rol)) {
+  if (!profile || !puedeOperarFacturacion(profile.rol)) {
     return NextResponse.json({ error: "No autorizado" }, { status: 403 });
   }
 
@@ -137,6 +140,10 @@ export async function POST(request: NextRequest) {
     entidad = (data as EntidadEmisora | null) ?? null;
   }
   const configFacturacion = resolverConfigFacturacion(entidad);
+  const errorConfig = validarConfigFacturacion(configFacturacion);
+  if (errorConfig) {
+    return NextResponse.json({ error: errorConfig }, { status: 503 });
+  }
 
   if (global.estado === "cancelada") {
     return NextResponse.json({

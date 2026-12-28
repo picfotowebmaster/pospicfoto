@@ -3,6 +3,7 @@ import {
   cancelarCFDI,
   comprobarStatusCancelacion,
   construirEnvelopeCancelacion,
+  interpretarEstatusCancelacion,
   parsearRespuestaCancelacion,
 } from "./facturemosyaCancelacion";
 
@@ -79,6 +80,56 @@ describe("parsearRespuestaCancelacion", () => {
     const r = parsearRespuestaCancelacion(RESP_FAULT);
     expect(r.codigo).toBe("");
     expect(r.descripcion).toBe("Fallo SOAP: Error interno del proveedor");
+  });
+});
+
+describe("interpretarEstatusCancelacion", () => {
+  it("reconoce una factura cancelada", () => {
+    expect(
+      interpretarEstatusCancelacion({
+        codigo: "201",
+        descripcion: "Factura cancelada correctamente",
+      }).estado,
+    ).toBe("cancelada");
+    expect(
+      interpretarEstatusCancelacion({
+        codigo: "CANC103",
+        descripcion: "Ya fue cancelada",
+      }).estado,
+    ).toBe("cancelada");
+  });
+
+  it("reconoce una cancelación en espera", () => {
+    expect(
+      interpretarEstatusCancelacion({
+        codigo: "2001",
+        descripcion: "Cancelación en espera de aceptación",
+      }).estado,
+    ).toBe("cancelacion_pendiente");
+    expect(
+      interpretarEstatusCancelacion({
+        codigo: "201",
+        descripcion: "En espera de aceptación del receptor",
+      }).estado,
+    ).toBe("cancelacion_pendiente");
+  });
+
+  it("reconoce una cancelación rechazada", () => {
+    expect(
+      interpretarEstatusCancelacion({
+        codigo: "CANC104",
+        descripcion: "Rechazada",
+      }).estado,
+    ).toBe("rechazada");
+  });
+
+  it("devuelve desconocido cuando no puede interpretar la respuesta", () => {
+    expect(
+      interpretarEstatusCancelacion({
+        codigo: "999",
+        descripcion: "Respuesta inesperada",
+      }),
+    ).toEqual({ estado: "desconocido", descripcion: "Respuesta inesperada" });
   });
 });
 

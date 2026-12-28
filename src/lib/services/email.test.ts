@@ -86,6 +86,22 @@ describe("enviarFacturaPorCorreo", () => {
     expect(payload.attachments).toBeUndefined();
   });
 
+  it("escapa el HTML de los datos del cliente y del emisor", async () => {
+    await enviarFacturaPorCorreo({
+      ...baseParams,
+      clienteNombre: "Ana <script>alert(1)</script>",
+      numeroPedido: "PED-<b>1</b>",
+      emisorNombre: "Empresa & Cía <img src=x>",
+    });
+
+    const payload = sendMock.mock.calls[0][0];
+    expect(payload.html).not.toContain("<script>");
+    expect(payload.html).not.toContain("<img src=x>");
+    expect(payload.html).toContain("Ana &lt;script&gt;");
+    expect(payload.html).toContain("PED-&lt;b&gt;1&lt;/b&gt;");
+    expect(payload.html).toContain("Empresa &amp; Cía");
+  });
+
   it("registra el envío con el id de Resend", async () => {
     await enviarFacturaPorCorreo(baseParams);
 

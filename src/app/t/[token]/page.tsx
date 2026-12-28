@@ -11,6 +11,7 @@ import {
   type PerfilVendedor,
 } from "@/lib/utils/vendedorTicket";
 import type { EntidadEmisora, Pedido } from "@/lib/supabase/types";
+import { resolverUrlFactura } from "@/lib/services/facturaStorage";
 import { BotonImprimir } from "./BotonImprimir";
 
 export const dynamic = "force-dynamic";
@@ -149,8 +150,29 @@ export default async function TicketPublicoPage({
   pedidos = pedidosConNombres;
   const emisor = (emisorRes.data as EntidadEmisora | null) ?? null;
 
-  const pdfUrl = pedido.factura_pdf_url;
-  const xmlUrl = pedido.factura_xml_url;
+  const facturaVigente =
+    Boolean(pedido.factura_uuid) && pedido.factura_estado !== "cancelada";
+
+  const [pdfUrl, xmlUrl] = facturaVigente
+    ? await Promise.all([
+        resolverUrlFactura(
+          admin,
+          pedido.factura_pdf_url,
+          pedido.factura_uuid,
+          "pdf",
+          "",
+          3600,
+        ),
+        resolverUrlFactura(
+          admin,
+          pedido.factura_xml_url,
+          pedido.factura_uuid,
+          "xml",
+          "",
+          3600,
+        ),
+      ])
+    : [null, null];
 
   return (
     <div className="ticket-page min-h-screen bg-gray-50 p-4 flex flex-col items-center">

@@ -6,7 +6,7 @@ import { ThemeToggle } from "@/components/ui/ThemeToggle";
 import { NOMBRE_EMPRESA } from "@/lib/utils/constantes";
 import { Logo } from "@/components/ui/Logo";
 import RoleSwitcher from "@/app/_components/RoleSwitcher";
-import { facturacionHabilitada } from "@/lib/config/features";
+import { facturacionDisponibleParaRol } from "@/lib/config/features";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 
@@ -15,11 +15,12 @@ export default function ContabilidadLayout({
 }: {
   children: React.ReactNode;
 }) {
-  const { session, signOut } = useAuth();
+  const { session, profile, signOut } = useAuth();
   const pathname = usePathname();
+  const puedeFacturacion = facturacionDisponibleParaRol(profile?.rol);
 
   const tabs = [
-    ...(facturacionHabilitada()
+    ...(puedeFacturacion
       ? [{ href: "/contabilidad/pedidos", label: "Facturas" }]
       : []),
     { href: "/reportes", label: "Reportes contables" },
@@ -36,7 +37,7 @@ export default function ContabilidadLayout({
               {NOMBRE_EMPRESA} - Contabilidad
             </h1>
             <p className="text-xs text-gray-500 dark:text-gray-400">
-              Facturación y reportes
+              {puedeFacturacion ? "Facturación y reportes" : "Reportes"}
             </p>
           </div>
         </div>

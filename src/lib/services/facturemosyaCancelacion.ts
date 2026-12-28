@@ -1,10 +1,67 @@
 import { XMLParser } from "fast-xml-parser";
-import type { CredencialesFacturemosya } from "./facturemosya";
+import {
+  fetchFacturemosya,
+  type CredencialesFacturemosya,
+} from "./facturemosya";
 
 export interface RespuestaCancelacion {
   codigo: string;
   descripcion: string;
   fecha?: string;
+}
+
+export type EstadoCancelacionPAC =
+  | "cancelada"
+  | "cancelacion_pendiente"
+  | "rechazada"
+  | "desconocido";
+
+export function interpretarEstatusCancelacion(
+  respuesta: RespuestaCancelacion,
+): { estado: EstadoCancelacionPAC; descripcion: string } {
+  const codigo = respuesta.codigo.trim().toUpperCase();
+  const descripcion = respuesta.descripcion.trim();
+  const texto = descripcion.toLowerCase();
+
+  const esPendiente =
+    codigo === "2001" ||
+    codigo === "CANC105" ||
+    codigo === "CANC106" ||
+    /en espera|en proceso|pendiente de aceptaci/.test(texto);
+
+  if (esPendiente) {
+    return {
+      estado: "cancelacion_pendiente",
+      descripcion:
+        descripcion ||
+        "La cancelación sigue en espera de aceptación por el receptor.",
+    };
+  }
+
+  const esCancelada =
+    codigo === "CANC103" ||
+    codigo === "CANC107" ||
+    (codigo === "201" && /cancelad/.test(texto));
+
+  if (esCancelada) {
+    return {
+      estado: "cancelada",
+      descripcion: descripcion || "Factura cancelada correctamente.",
+    };
+  }
+
+  if (codigo === "CANC104") {
+    return {
+      estado: "rechazada",
+      descripcion:
+        descripcion || "El receptor rechazó la cancelación de la factura.",
+    };
+  }
+
+  return {
+    estado: "desconocido",
+    descripcion: descripcion || `Código ${codigo || "sin código"}`,
+  };
 }
 
 export const MOTIVOS_CANCELACION = ["01", "02", "03", "04"] as const;
@@ -129,7 +186,7 @@ async function postSoap(
   soapAction: string,
   envelope: string,
 ): Promise<RespuestaCancelacion> {
-  const res = await fetch(credenciales.url, {
+  const res = await fetchFacturemosya(credenciales.url, {
     method: "POST",
     headers: {
       "Content-Type": "text/xml; charset=utf-8",

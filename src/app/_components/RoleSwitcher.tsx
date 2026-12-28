@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation";
 import { Button } from "@/components/ui/Button";
 import { useAuth } from "@/lib/hooks/useAuth";
 import { useRoleOverride } from "@/lib/hooks/useRoleOverride";
-import { facturacionHabilitada } from "@/lib/config/features";
+import { facturacionDisponibleParaRol } from "@/lib/config/features";
 import {
   ROLE_LABELS,
   ROLES_SWITCH_ADMIN,
@@ -14,15 +14,6 @@ import {
   esAdminRol,
   puedeVerRoleSwitcher,
 } from "@/lib/utils/roles";
-
-const MODULOS = [
-  facturacionHabilitada()
-    ? { path: "/contabilidad/pedidos", label: "Contabilidad" }
-    : { path: "/contabilidad/reportes", label: "Reportes contables" },
-  { path: "/admin", label: "Admin" },
-  { path: "/produccion/kanban", label: "Producción Kanban" },
-  { path: "/mostrador", label: "Mostrador" },
-];
 
 export default function RoleSwitcher() {
   const router = useRouter();
@@ -79,6 +70,14 @@ export default function RoleSwitcher() {
   const opciones = ROLES_SWITCH_ADMIN.filter((rol) =>
     permitidos.includes(rol),
   );
+  const modulos = [
+    facturacionDisponibleParaRol(profile?.rol)
+      ? { path: "/contabilidad/pedidos", label: "Contabilidad" }
+      : { path: "/contabilidad/reportes", label: "Reportes contables" },
+    { path: "/admin", label: "Admin" },
+    { path: "/produccion/kanban", label: "Producción Kanban" },
+    { path: "/mostrador", label: "Mostrador" },
+  ];
   const currentRole =
     roleOverride && permitidos.includes(roleOverride) ? roleOverride : null;
 
@@ -123,7 +122,7 @@ export default function RoleSwitcher() {
       </optgroup>
       {esAdmin && (
         <optgroup label="Módulos">
-          {MODULOS.map((m) => (
+              {modulos.map((m) => (
             <option key={m.path} value={`mod:${m.path}`}>
               {m.label}
             </option>

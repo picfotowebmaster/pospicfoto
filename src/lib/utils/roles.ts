@@ -46,6 +46,8 @@ export const ROLES_SWITCH_ADMIN = [
   "contador",
 ] as const;
 
+export const ROLES_FACTURACION = ["admin", "superadmin"] as const;
+
 export const ROLE_DESTINO: Record<string, string> = {
   mostrador: "/mostrador",
   diseno: "/produccion/kanban",
@@ -62,6 +64,14 @@ export const ROLE_DESTINO: Record<string, string> = {
 
 export function esAdminRol(rol: string | null | undefined): boolean {
   return rol === "admin" || rol === "superadmin";
+}
+
+export function puedeOperarFacturacion(
+  rol: string | null | undefined,
+): boolean {
+  return (
+    !!rol && (ROLES_FACTURACION as readonly string[]).includes(rol)
+  );
 }
 
 export function esRolProduccion(rol: string | null | undefined): boolean {

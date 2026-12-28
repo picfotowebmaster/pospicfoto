@@ -4,6 +4,8 @@ import {
   desglosarTotales,
   construirDocumentoTxt,
   formatearFechaISO,
+  extraerUUIDTimbre,
+  pareceXmlCfdi,
 } from "./facturacion";
 
 const TASA = 0.16;
@@ -65,7 +67,7 @@ describe("construirDocumentoTxt", () => {
   };
 
   it("genera las líneas requeridas para público en general", () => {
-    const fecha = new Date(2026, 7, 17, 10, 30, 5);
+    const fecha = new Date("2026-08-17T16:30:05.000Z");
     const txt = construirDocumentoTxt(
       [{ producto_nombre: "Foto 4x6", cantidad: 2, precio_unitario: 58 }],
       config,
@@ -91,7 +93,7 @@ describe("construirDocumentoTxt", () => {
         global: true,
         periodoGlobal: { mes: 10, anio: 2025 },
       },
-      new Date(2026, 7, 17, 10, 30, 5),
+      new Date("2026-08-17T16:30:05.000Z"),
     );
 
     expect(txt).toContain("IGL|||Periodicidad|04||Meses|10||Año|2025");
@@ -112,7 +114,7 @@ describe("construirDocumentoTxt", () => {
         },
         global: false,
       },
-      new Date(2026, 7, 17),
+      new Date("2026-08-17T18:00:00.000Z"),
     );
 
     expect(txt).toContain(
@@ -160,9 +162,44 @@ describe("construirDocumentoTxt", () => {
 });
 
 describe("formatearFechaISO", () => {
-  it("formatea con ceros a la izquierda", () => {
-    expect(formatearFechaISO(new Date(2026, 0, 5, 9, 3, 7))).toBe(
+  it("formatea en la zona horaria de México", () => {
+    expect(formatearFechaISO(new Date("2026-01-05T15:03:07.000Z"))).toBe(
       "2026-01-05T09:03:07",
     );
+  });
+
+  it("cambia de día cuando en UTC ya es el día siguiente", () => {
+    expect(formatearFechaISO(new Date("2026-01-06T03:03:07.000Z"))).toBe(
+      "2026-01-05T21:03:07",
+    );
+  });
+});
+
+describe("extraerUUIDTimbre", () => {
+  it("extrae y valida el UUID del timbre fiscal", () => {
+    expect(
+      extraerUUIDTimbre(
+        "1.1|8FB84357-A5A3-A842-AE09-4A84ACA916A0|2026-08-20T12:48:45|sello",
+      ),
+    ).toBe("8FB84357-A5A3-A842-AE09-4A84ACA916A0");
+  });
+
+  it("devuelve vacío cuando el UUID no es válido", () => {
+    expect(extraerUUIDTimbre("1.1|no-es-uuid|fecha")).toBe("");
+    expect(extraerUUIDTimbre("")).toBe("");
+    expect(extraerUUIDTimbre(undefined)).toBe("");
+  });
+});
+
+describe("pareceXmlCfdi", () => {
+  it("reconoce un CFDI con o sin prefijo", () => {
+    expect(pareceXmlCfdi("<cfdi:Comprobante version='4.0'/>")).toBe(true);
+    expect(pareceXmlCfdi("<Comprobante/>")).toBe(true);
+  });
+
+  it("rechaza mensajes de texto y XML incompleto", () => {
+    expect(pareceXmlCfdi("cfdi timbrado")).toBe(false);
+    expect(pareceXmlCfdi("")).toBe(false);
+    expect(pareceXmlCfdi("<html><body>Error</body></html>")).toBe(false);
   });
 });

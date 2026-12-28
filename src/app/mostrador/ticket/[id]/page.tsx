@@ -23,7 +23,7 @@ import {
 import { pedidoPagado } from "@/lib/utils/fiscal";
 import { fetchEntidadesPorIds } from "@/lib/services/entidadesEmisoras";
 import { calcularResumenSaldoVenta } from "@/lib/utils/pedido";
-import { facturacionHabilitada } from "@/lib/config/features";
+import { facturacionDisponibleParaRol } from "@/lib/config/features";
 import {
   idsVendedoresUnicos,
   resolverNombresVendedor,
@@ -188,14 +188,24 @@ export default function TicketPage() {
     }
   }
 
-  const uuidActual =
-    pedidos[0]?.factura_uuid || facturaInfo?.uuid || null;
-  const pdfUrlActual =
-    pedidos[0]?.factura_pdf_url || facturaInfo?.pdfUrl || null;
-  const xmlUrlActual =
-    pedidos[0]?.factura_xml_url || facturaInfo?.xmlUrl || null;
-
   const pedidoPrincipal = pedidos[0];
+  const facturaCancelada = pedidoPrincipal?.factura_estado === "cancelada";
+  const uuidActual = facturaCancelada
+    ? null
+    : pedidoPrincipal?.factura_uuid || facturaInfo?.uuid || null;
+  const pdfUrlActual = uuidActual
+    ? facturaInfo?.pdfUrl ||
+      (pedidoPrincipal?.factura_pdf_url && pedidoPrincipal?.id
+        ? `/api/facturacion/archivo?pedidoId=${encodeURIComponent(pedidoPrincipal.id)}&tipo=pdf`
+        : null)
+    : null;
+  const xmlUrlActual = uuidActual
+    ? facturaInfo?.xmlUrl ||
+      (pedidoPrincipal?.factura_xml_url && pedidoPrincipal?.id
+        ? `/api/facturacion/archivo?pedidoId=${encodeURIComponent(pedidoPrincipal.id)}&tipo=xml`
+        : null)
+    : null;
+
   const resumenVenta = calcularResumenSaldoVenta(pedidos, {
     clienteNombre: pedidoPrincipal?.cliente_nombre ?? "",
     facturaNumero:
@@ -378,7 +388,7 @@ export default function TicketPage() {
         </div>
       )}
 
-      {(facturacionHabilitada() || uuidActual) && (
+      {facturacionDisponibleParaRol(profile?.rol) && (
       <div className="mb-4 w-full max-w-[72mm] no-print flex flex-col gap-2">
         {uuidActual ? (
           <div className="bg-green-50 border border-green-300 rounded-lg p-3 text-center text-sm">
@@ -428,15 +438,37 @@ export default function TicketPage() {
           <p className="text-center text-xs text-amber-700 bg-amber-50 border border-amber-200 rounded-lg p-3">
             Falta el RFC del comprador para emitir la factura individual.
           </p>
+        ) : pedidoPrincipal?.factura_estado === "revision" ? (
+          <p className="text-center text-xs text-red-700 bg-red-50 border border-red-200 rounded-lg p-3">
+            {pedidoPrincipal.factura_error ||
+              "La factura requiere revisión manual en FacturemosYa."}
+          </p>
+        ) : pedidoPrincipal?.factura_estado === "procesando" ? (
+          <p className="text-center text-xs text-blue-700 bg-blue-50 border border-blue-200 rounded-lg p-3">
+            La factura está en proceso de emisión.
+          </p>
         ) : (
-          <Button
-            size="md"
-            variant="success"
-            onClick={handleFacturar}
-            disabled={facturando}
-          >
-            {facturando ? "Emitiendo factura..." : "Facturar (CFDI)"}
-          </Button>
+          <>
+            {pedidoPrincipal?.factura_error && (
+              <p className="text-center text-xs text-red-700 bg-red-50 border border-red-200 rounded-lg p-2">
+                {pedidoPrincipal.factura_error}
+              </p>
+            )}
+            <Button
+              size="md"
+              variant="success"
+              onClick={handleFacturar}
+              disabled={facturando}
+            >
+              {facturando
+                ? "Emitiendo factura..."
+                : facturaCancelada
+                  ? "Facturar de nuevo (CFDI)"
+                  : pedidoPrincipal?.factura_estado === "error"
+                    ? "Reintentar factura (CFDI)"
+                    : "Facturar (CFDI)"}
+            </Button>
+          </>
         )}
       </div>
       )}

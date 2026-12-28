@@ -6,7 +6,17 @@ import { Button } from "@/components/ui/Button";
 import { useToast } from "@/components/ui/Toast";
 import { ConfirmModal } from "@/components/ui/ConfirmModal";
 import { ESTADOS_PEDIDO, AREAS_PRODUCCION_DATA } from "@/lib/utils/constantes";
-import { actualizarEstadoPedido, cancelarVenta, actualizarPedido } from "@/lib/services/pedidos";
+import {
+  actualizarEstadoPedido,
+  cancelarVenta,
+  actualizarPedido,
+  actualizarDatosFiscalesPedido,
+} from "@/lib/services/pedidos";
+import {
+  ModalDatosFiscales,
+  type DatosFiscalesForm,
+} from "@/components/facturacion/ModalDatosFiscales";
+import { ModalConfirmarFactura } from "@/components/facturacion/ModalConfirmarFactura";
 import { useAuth } from "@/lib/hooks/useAuth";
 import { ModalCancelarPedido } from "@/components/pedidos/ModalCancelarPedido";
 import {
@@ -16,7 +26,7 @@ import {
 } from "@/lib/utils/cancelacion";
 import { crearComentario } from "@/lib/services/comentarios";
 import { supabase } from "@/lib/supabase/client";
-import { pedidoPagado } from "@/lib/utils/fiscal";
+import { datosFiscalesCompletos, pedidoPagado } from "@/lib/utils/fiscal";
 import {
   indexarVendedores,
   nombreVendedor,
@@ -57,6 +67,10 @@ export function TablaPedidos({ pedidos, vendedores, atributosPool, onEstadoCambi
   const [facturando, setFacturando] = useState<string | null>(null);
   const [enviandoTicket, setEnviandoTicket] = useState<string | null>(null);
   const [pedidoCancelar, setPedidoCancelar] = useState<Pedido | null>(null);
+  const [pedidoDatosFiscales, setPedidoDatosFiscales] = useState<Pedido | null>(
+    null,
+  );
+  const [pedidoConfirmar, setPedidoConfirmar] = useState<Pedido | null>(null);
   const [override, setOverride] = useState<{
     pedidoId: string;
     nuevoEstado: string;
@@ -230,10 +244,48 @@ export function TablaPedidos({ pedidos, vendedores, atributosPool, onEstadoCambi
     }
   }
 
-  async function handleFacturar(pedidoId: string) {
+  function solicitarFacturar(pedidoId: string) {
     const pedido = pedidos.find((p) => p.id === pedidoId);
     if (!pedido) return;
-    setFacturando(pedidoId);
+    setPedidoModalId(null);
+    setEditando(null);
+    if (datosFiscalesCompletos(pedido)) {
+      setPedidoConfirmar(pedido);
+    } else {
+      setPedidoDatosFiscales(pedido);
+    }
+  }
+
+  async function guardarDatosFiscales(
+    datos: DatosFiscalesForm,
+    facturar: boolean,
+  ) {
+    if (!pedidoDatosFiscales) return;
+    const pedido = pedidoDatosFiscales;
+    await actualizarDatosFiscalesPedido(pedido.id, {
+      ...datos,
+      cliente_telefono: pedido.cliente_telefono ?? undefined,
+    });
+    setPedidoDatosFiscales(null);
+    if (facturar) {
+      showSuccess("Datos fiscales guardados. Emitiendo factura...");
+      await emitirFactura({ ...pedido, ...datos });
+      onEstadoCambiado();
+    } else {
+      showSuccess("Datos fiscales guardados.");
+      onEstadoCambiado();
+    }
+  }
+
+  async function confirmarEmision() {
+    if (!pedidoConfirmar) return;
+    const pedido = pedidoConfirmar;
+    await emitirFactura(pedido);
+    setPedidoConfirmar(null);
+  }
+
+  async function emitirFactura(pedido: Pedido) {
+    setFacturando(pedido.id);
     try {
       const res = await fetch("/api/facturacion", {
         method: "POST",
@@ -243,6 +295,9 @@ export function TablaPedidos({ pedidos, vendedores, atributosPool, onEstadoCambi
       const data = await res.json();
       if (!res.ok || !data.success) {
         showError(data.error || "Error al emitir la factura");
+      } else if (data.advertencia) {
+        showSuccess(`Factura emitida con advertencias: ${data.advertencia}`);
+        onEstadoCambiado();
       } else if (data.emailEnviado) {
         showSuccess(`Factura emitida y enviada a ${pedido.cliente_email}`);
         onEstadoCambiado();
@@ -416,7 +471,7 @@ export function TablaPedidos({ pedidos, vendedores, atributosPool, onEstadoCambi
                   sucursal_id: profile?.sucursal_id ?? null,
                 }),
               )}
-              onFacturar={() => handleFacturar(p.id)}
+              onFacturar={() => solicitarFacturar(p.id)}
               enviandoTicket={enviandoTicket === p.id}
               onEnviarTicket={() => handleEnviarTicket(p.id)}
               seleccionado={seleccionados.has(p.id)}
@@ -513,6 +568,24 @@ export function TablaPedidos({ pedidos, vendedores, atributosPool, onEstadoCambi
         onClose={() => setPedidoCancelar(null)}
         onConfirm={confirmarCancelacion}
       />
+      {pedidoDatosFiscales && (
+        <ModalDatosFiscales
+          pedido={pedidoDatosFiscales}
+          onClose={() => setPedidoDatosFiscales(null)}
+          onGuardar={(datos) => guardarDatosFiscales(datos, false)}
+          onGuardarYFacturar={(datos) => guardarDatosFiscales(datos, true)}
+        />
+      )}
+
+      {pedidoConfirmar && (
+        <ModalConfirmarFactura
+          pedido={pedidoConfirmar}
+          emitiendo={facturando === pedidoConfirmar.id}
+          onClose={() => setPedidoConfirmar(null)}
+          onConfirm={confirmarEmision}
+        />
+      )}
+
       <PedidoDetailModal
         pedido={pedidoModal}
         open={pedidoModal !== null}
@@ -528,7 +601,7 @@ export function TablaPedidos({ pedidos, vendedores, atributosPool, onEstadoCambi
         onIniciarEdicion={() => setEditando(pedidoModalId)}
         onCancelarEdicion={() => setEditando(null)}
         onFacturar={() => {
-          if (pedidoModalId) handleFacturar(pedidoModalId);
+          if (pedidoModalId) solicitarFacturar(pedidoModalId);
         }}
         puedeGestionarReembolso={
           profile?.rol === "admin" || profile?.rol === "superadmin"
@@ -582,7 +655,7 @@ function PedidoFila({
   onToggleSeleccion: () => void;
 }) {
   const pagado = pedidoPagado(pedido);
-  const tieneRfc = Boolean(pedido.cliente_rfc?.trim());
+  const datosCompletos = datosFiscalesCompletos(pedido);
   const enGlobal = Boolean(pedido.factura_global_id);
 
   return (
@@ -665,61 +738,125 @@ function PedidoFila({
               Editar
             </button>
           )}
-          {pedido.estado === "entregado" &&
-            (pedido.factura_uuid ? (
-              <>
-                {pedido.factura_pdf_url && (
-                  <a
-                    href={pedido.factura_pdf_url}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="text-xs text-blue-600 hover:text-blue-800 cursor-pointer"
-                    title="Descargar factura PDF"
-                  >
-                    PDF
-                  </a>
-                )}
-                {pedido.factura_xml_url && (
-                  <a
-                    href={pedido.factura_xml_url}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="text-xs text-blue-600 hover:text-blue-800 cursor-pointer"
-                    title="Ver XML"
-                  >
-                    XML
-                  </a>
-                )}
-              </>
-            ) : enGlobal ? (
-              <span
-                className="text-xs text-indigo-600 dark:text-indigo-400"
-                title="Incluido en la factura global del periodo"
-              >
-                Global
-              </span>
-            ) : pagado && tieneRfc ? (
-              <button
-                type="button"
-                onClick={onFacturar}
-                disabled={facturando}
-                className="text-xs rounded px-1.5 py-0.5 transition-colors cursor-pointer disabled:opacity-50 text-green-600 hover:text-green-800 hover:bg-green-50"
-                title="Emitir factura"
-              >
-                {facturando ? "..." : "Facturar"}
-              </button>
-            ) : (
+          {pedido.estado === "entregado" && (() => {
+            const facturaCancelada = pedido.factura_estado === "cancelada";
+            const facturaVigente =
+              Boolean(pedido.factura_uuid) && !facturaCancelada;
+
+            if (facturaVigente) {
+              return (
+                <>
+                  {pedido.factura_pdf_url && (
+                    <a
+                      href={`/api/facturacion/archivo?pedidoId=${encodeURIComponent(pedido.id)}&tipo=pdf`}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="text-xs text-blue-600 hover:text-blue-800 cursor-pointer"
+                      title="Descargar factura PDF"
+                    >
+                      PDF
+                    </a>
+                  )}
+                  {pedido.factura_xml_url && (
+                    <a
+                      href={`/api/facturacion/archivo?pedidoId=${encodeURIComponent(pedido.id)}&tipo=xml`}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="text-xs text-blue-600 hover:text-blue-800 cursor-pointer"
+                      title="Ver XML"
+                    >
+                      XML
+                    </a>
+                  )}
+                </>
+              );
+            }
+
+            if (pedido.factura_uuid && facturaCancelada) {
+              return pagado ? (
+                <button
+                  type="button"
+                  onClick={onFacturar}
+                  disabled={facturando}
+                  className="text-xs rounded px-1.5 py-0.5 transition-colors cursor-pointer disabled:opacity-50 text-green-600 hover:text-green-800 hover:bg-green-50"
+                  title="Emitir una nueva factura"
+                >
+                  {facturando
+                    ? "..."
+                    : datosCompletos
+                      ? "Facturar de nuevo"
+                      : "Datos fiscales"}
+                </button>
+              ) : null;
+            }
+
+            if (pedido.factura_estado === "revision") {
+              return (
+                <span
+                  className="text-xs text-red-600 dark:text-red-400"
+                  title="Revisa la factura directamente en FacturemosYa"
+                >
+                  Revisar
+                </span>
+              );
+            }
+
+            if (pedido.factura_estado === "procesando") {
+              return (
+                <span className="text-xs text-blue-600 dark:text-blue-400">
+                  En proceso
+                </span>
+              );
+            }
+
+            if (enGlobal) {
+              return (
+                <span
+                  className="text-xs text-indigo-600 dark:text-indigo-400"
+                  title="Incluido en la factura global del periodo"
+                >
+                  Global
+                </span>
+              );
+            }
+
+            if (pagado) {
+              return (
+                <button
+                  type="button"
+                  onClick={onFacturar}
+                  disabled={facturando}
+                  className={`text-xs rounded px-1.5 py-0.5 transition-colors cursor-pointer disabled:opacity-50 ${
+                    datosCompletos
+                      ? "text-green-600 hover:text-green-800 hover:bg-green-50"
+                      : "text-amber-700 hover:text-amber-900 hover:bg-amber-50"
+                  }`}
+                  title={
+                    datosCompletos
+                      ? "Emitir factura"
+                      : "Capturar datos fiscales para facturar"
+                  }
+                >
+                  {facturando
+                    ? "..."
+                    : datosCompletos
+                      ? pedido.factura_estado === "error"
+                        ? "Reintentar"
+                        : "Facturar"
+                      : "Datos fiscales"}
+                </button>
+              );
+            }
+
+            return (
               <span
                 className="text-xs text-gray-400 dark:text-gray-500 cursor-not-allowed"
-                title={
-                  pagado
-                    ? "Sin RFC: se incluirá en la factura global"
-                    : "Se factura al liquidar el saldo"
-                }
+                title="Se factura al liquidar el saldo"
               >
-                {pagado ? "Sin RFC" : "Sin pago"}
+                Sin pago
               </span>
-            ))}
+            );
+          })()}
           {pedido.estado !== "cancelado" && (
             <select
               value={pedido.estado}

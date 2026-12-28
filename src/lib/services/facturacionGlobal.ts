@@ -1,5 +1,5 @@
 import type { Pedido } from "../supabase/types";
-import { pedidoPagado } from "../utils/fiscal";
+import { esRfcPublicoGeneral, pedidoPagado } from "../utils/fiscal";
 import { redondear2, type LineaFactura } from "./facturacion";
 
 export interface PeriodoFacturaGlobal {
@@ -40,7 +40,7 @@ export function pedidoAptoParaGlobal(pedido: Pedido): boolean {
     pedido.estado !== "cancelado" &&
     !pedido.factura_uuid &&
     !pedido.factura_global_id &&
-    rfc === "" &&
+    (rfc === "" || esRfcPublicoGeneral(rfc)) &&
     pedidoPagado(pedido)
   );
 }

@@ -117,6 +117,29 @@ function limpiarTexto(valor: string, max = 500): string {
   return valor.replace(/\s+/g, " ").trim().slice(0, max);
 }
 
+export const FACTUREMOSYA_TIMEOUT_MS = 25000;
+
+export async function fetchFacturemosya(
+  url: string,
+  init: RequestInit,
+): Promise<Response> {
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), FACTUREMOSYA_TIMEOUT_MS);
+
+  try {
+    return await fetch(url, { ...init, signal: controller.signal });
+  } catch (err) {
+    if (controller.signal.aborted) {
+      throw new Error(
+        "FacturemosYa no respondió a tiempo. Intenta nuevamente.",
+      );
+    }
+    throw err;
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
 export async function timbrarTxt(
   credenciales: CredencialesFacturemosya,
   documento: string,
@@ -129,7 +152,7 @@ export async function timbrarTxt(
     consecutivo,
   );
 
-  const res = await fetch(credenciales.url, {
+  const res = await fetchFacturemosya(credenciales.url, {
     method: "POST",
     headers: {
       "Content-Type": "text/xml; charset=utf-8",

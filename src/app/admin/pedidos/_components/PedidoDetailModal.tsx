@@ -9,7 +9,11 @@ import {
   METODOS_PAGO,
 } from "@/lib/utils/constantes";
 import { PedidoTimeline } from "@/components/pedidos/PedidoTimeline";
-import { pedidoPagado } from "@/lib/utils/fiscal";
+import {
+  datosFiscalesCompletos,
+  pedidoPagado,
+  validarDatosFiscales,
+} from "@/lib/utils/fiscal";
 import { EditPedidoForm } from "./EditPedidoForm";
 import { etiquetaMotivoCancelacion } from "@/lib/utils/cancelacion";
 import { registrarReembolso } from "@/lib/services/pedidos";
@@ -195,7 +199,8 @@ function DetallePedido({
 }) {
   const lineas = pedido.detalle_pedidos ?? [];
   const pagado = pedidoPagado(pedido);
-  const tieneRfc = Boolean(pedido.cliente_rfc?.trim());
+  const datosCompletos = datosFiscalesCompletos(pedido);
+  const erroresFiscales = validarDatosFiscales(pedido);
   const enGlobal = Boolean(pedido.factura_global_id);
   const [metodoReembolso, setMetodoReembolso] =
     useState<MetodoPago>("Efectivo");
@@ -333,7 +338,7 @@ function DetallePedido({
 
       {pedido.estado === "entregado" && (
         <div className="bg-gray-50 dark:bg-gray-800 rounded-lg p-3 border border-gray-100 dark:border-gray-700">
-          {pedido.factura_uuid ? (
+          {pedido.factura_uuid && pedido.factura_estado !== "cancelada" ? (
             <div className="space-y-2">
               <p className="text-sm font-semibold text-green-700 dark:text-green-400 flex items-center gap-1.5">
                 <i className="fas fa-check-circle" />
@@ -342,6 +347,11 @@ function DetallePedido({
               <p className="font-mono text-xs text-gray-500 dark:text-gray-400 break-all">
                 UUID: {pedido.factura_uuid}
               </p>
+              {pedido.factura_error && (
+                <p className="text-xs text-amber-600 dark:text-amber-400">
+                  {pedido.factura_error}
+                </p>
+              )}
               {pedido.cliente_email && (
                 <p className="text-xs text-gray-500 dark:text-gray-400 flex items-center gap-1.5">
                   <i className="fas fa-envelope" />
@@ -353,7 +363,7 @@ function DetallePedido({
               <div className="flex gap-3">
                 {pedido.factura_pdf_url && (
                   <a
-                    href={pedido.factura_pdf_url}
+                    href={`/api/facturacion/archivo?pedidoId=${encodeURIComponent(pedido.id)}&tipo=pdf`}
                     target="_blank"
                     rel="noopener noreferrer"
                     className="text-xs text-blue-600 hover:text-blue-800 font-medium"
@@ -364,7 +374,7 @@ function DetallePedido({
                 )}
                 {pedido.factura_xml_url && (
                   <a
-                    href={pedido.factura_xml_url}
+                    href={`/api/facturacion/archivo?pedidoId=${encodeURIComponent(pedido.id)}&tipo=xml`}
                     target="_blank"
                     rel="noopener noreferrer"
                     className="text-xs text-blue-600 hover:text-blue-800 font-medium"
@@ -375,20 +385,65 @@ function DetallePedido({
                 )}
               </div>
             </div>
+          ) : pedido.factura_uuid && pedido.factura_estado === "cancelada" ? (
+            pagado ? (
+              <Button size="sm" variant="success" onClick={onFacturar} disabled={facturando} className="w-full">
+                <i className="fas fa-file-invoice mr-1" />
+                {facturando
+                  ? "Emitiendo factura..."
+                  : datosCompletos
+                    ? "Facturar de nuevo"
+                    : "Capturar datos y facturar"}
+              </Button>
+            ) : (
+              <p className="text-xs text-red-700 dark:text-red-300 bg-red-50 dark:bg-red-900/20 rounded-lg p-2 text-center">
+                La factura de este pedido fue cancelada.
+              </p>
+            )
+          ) : pedido.factura_estado === "revision" ? (
+            <p className="text-xs text-red-700 dark:text-red-300 bg-red-50 dark:bg-red-900/20 rounded-lg p-2 text-center">
+              {pedido.factura_error ||
+                "La factura requiere revisión manual en FacturemosYa."}
+            </p>
+          ) : pedido.factura_estado === "procesando" ? (
+            <p className="text-xs text-blue-700 dark:text-blue-300 bg-blue-50 dark:bg-blue-900/20 rounded-lg p-2 text-center">
+              La factura está en proceso de emisión.
+            </p>
           ) : enGlobal ? (
             <p className="text-xs text-indigo-700 dark:text-indigo-300 bg-indigo-50 dark:bg-indigo-900/20 rounded-lg p-2 text-center">
               Incluida en la factura global del periodo.
             </p>
-          ) : pagado && tieneRfc ? (
-            <Button size="sm" variant="success" onClick={onFacturar} disabled={facturando} className="w-full">
-              <i className="fas fa-file-invoice mr-1" />
-              {facturando ? "Emitiendo factura..." : "Facturar (CFDI)"}
-            </Button>
+          ) : pagado ? (
+            <>
+              {pedido.factura_error && (
+                <p className="text-xs text-red-600 dark:text-red-400 mb-2">
+                  {pedido.factura_error}
+                </p>
+              )}
+              {!datosCompletos && (
+                <div className="mb-2 rounded-lg bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800 px-2.5 py-2">
+                  <p className="text-xs font-semibold text-amber-800 dark:text-amber-200">
+                    Falta completar datos fiscales
+                  </p>
+                  <p className="text-[11px] text-amber-700 dark:text-amber-300 mt-0.5">
+                    {erroresFiscales.join(", ")}
+                  </p>
+                </div>
+              )}
+              <Button size="sm" variant="success" onClick={onFacturar} disabled={facturando} className="w-full">
+                <i className="fas fa-file-invoice mr-1" />
+                {facturando
+                  ? "Emitiendo factura..."
+                  : datosCompletos
+                    ? pedido.factura_estado === "error"
+                      ? "Reintentar factura (CFDI)"
+                      : "Facturar (CFDI)"
+                    : "Capturar datos fiscales"}
+              </Button>
+            </>
           ) : (
             <p className="text-xs text-amber-700 dark:text-amber-300 bg-amber-50 dark:bg-amber-900/20 rounded-lg p-2 text-center">
-              {pagado
-                ? "Sin RFC: se incluirá en la factura global mensual."
-                : "Se factura al liquidar el saldo del pedido."}
+              Se factura al liquidar el saldo del pedido.
             </p>
           )}
         </div>

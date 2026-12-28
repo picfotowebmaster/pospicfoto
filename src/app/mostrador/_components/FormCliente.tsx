@@ -10,7 +10,12 @@ import { buscarClientes, type ClienteHistorial } from "@/lib/services/pedidos";
 import { buscarClienteFiscal } from "@/lib/services/clientesFiscales";
 import { redondearA30Min } from "@/lib/utils/pedido";
 import { REGIMENES_FISCALES, USOS_CFDI } from "@/lib/utils/fiscalCatalogos";
-import { cpValido, normalizarRfc, rfcValido } from "@/lib/utils/fiscal";
+import {
+  cpValido,
+  esRfcPublicoGeneral,
+  normalizarRfc,
+  rfcValido,
+} from "@/lib/utils/fiscal";
 import { facturacionHabilitada } from "@/lib/config/features";
 
 type DatePickerProps = React.ComponentProps<
@@ -110,6 +115,7 @@ export function FormCliente({
 
   const solicitudFiscalRef = useRef(0);
   const [fiscalCargado, setFiscalCargado] = useState(false);
+  const rfcPublicoGeneral = esRfcPublicoGeneral(rfc);
 
   const seleccionarCliente = async (c: ClienteHistorial) => {
     onNombreChange(c.nombre);
@@ -228,7 +234,7 @@ export function FormCliente({
             Correo{" "}
             {!facturacionHabilitada()
               ? "(opcional)"
-              : requiereFactura
+              : requiereFactura && !rfcPublicoGeneral
                 ? "*"
                 : "(para factura)"}
           </label>
@@ -341,76 +347,86 @@ export function FormCliente({
                 <p className="mt-1 text-[11px] text-red-500">RFC con formato inválido.</p>
               )}
             </div>
-            <div>
-              <label htmlFor="cliente-razon-social" className="block text-xs font-medium text-gray-500 dark:text-gray-400 mb-1">
-                Razón social *
-              </label>
-              <input
-                id="cliente-razon-social"
-                type="text"
-                value={razonSocial}
-                onChange={(e) => onRazonSocialChange(e.target.value)}
-                className="w-full border border-gray-300 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-100 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
-                placeholder="Nombre fiscal"
-              />
-            </div>
-            <div>
-              <label htmlFor="cliente-regimen-fiscal" className="block text-xs font-medium text-gray-500 dark:text-gray-400 mb-1">
-                Régimen fiscal *
-              </label>
-              <select
-                id="cliente-regimen-fiscal"
-                value={regimenFiscal}
-                onChange={(e) => onRegimenFiscalChange(e.target.value)}
-                className="w-full border border-gray-300 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-100 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
-              >
-                <option value="">Seleccionar régimen...</option>
-                {REGIMENES_FISCALES.map((r) => (
-                  <option key={r.value} value={r.value}>
-                    {r.label}
-                  </option>
-                ))}
-              </select>
-            </div>
-            <div>
-              <label htmlFor="cliente-uso-cfdi" className="block text-xs font-medium text-gray-500 dark:text-gray-400 mb-1">
-                Uso de CFDI *
-              </label>
-              <select
-                id="cliente-uso-cfdi"
-                value={usoCfdi}
-                onChange={(e) => onUsoCfdiChange(e.target.value)}
-                className="w-full border border-gray-300 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-100 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
-              >
-                <option value="">Seleccionar uso...</option>
-                {USOS_CFDI.map((u) => (
-                  <option key={u.value} value={u.value}>
-                    {u.label}
-                  </option>
-                ))}
-              </select>
-            </div>
-            <div>
-              <label htmlFor="cliente-cp-fiscal" className="block text-xs font-medium text-gray-500 dark:text-gray-400 mb-1">
-                CP fiscal *
-              </label>
-              <input
-                id="cliente-cp-fiscal"
-                type="text"
-                inputMode="numeric"
-                value={cpFiscal}
-                onChange={(e) =>
-                  onCpFiscalChange(e.target.value.replace(/\D/g, "").slice(0, 5))
-                }
-                maxLength={5}
-                className="w-full border border-gray-300 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-100 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
-                placeholder="06450"
-                aria-invalid={cpFiscal !== "" && !cpValido(cpFiscal)}
-              />
-              {cpFiscal !== "" && !cpValido(cpFiscal) && (
-                <p className="mt-1 text-[11px] text-red-500">El CP debe tener 5 dígitos.</p>
-              )}
-            </div>
+            {rfcPublicoGeneral ? (
+              <div className="md:col-span-1 rounded-lg border border-blue-200 dark:border-blue-800 bg-blue-50 dark:bg-blue-900/20 px-3 py-2 text-xs text-blue-700 dark:text-blue-300 md:self-end">
+                Público en general: el pedido se incluirá en la factura global
+                mensual y no requiere razón social, régimen, uso de CFDI ni CP
+                fiscal.
+              </div>
+            ) : (
+              <>
+                <div>
+                  <label htmlFor="cliente-razon-social" className="block text-xs font-medium text-gray-500 dark:text-gray-400 mb-1">
+                    Razón social *
+                  </label>
+                  <input
+                    id="cliente-razon-social"
+                    type="text"
+                    value={razonSocial}
+                    onChange={(e) => onRazonSocialChange(e.target.value)}
+                    className="w-full border border-gray-300 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-100 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+                    placeholder="Nombre fiscal"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="cliente-regimen-fiscal" className="block text-xs font-medium text-gray-500 dark:text-gray-400 mb-1">
+                    Régimen fiscal *
+                  </label>
+                  <select
+                    id="cliente-regimen-fiscal"
+                    value={regimenFiscal}
+                    onChange={(e) => onRegimenFiscalChange(e.target.value)}
+                    className="w-full border border-gray-300 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-100 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+                  >
+                    <option value="">Seleccionar régimen...</option>
+                    {REGIMENES_FISCALES.map((r) => (
+                      <option key={r.value} value={r.value}>
+                        {r.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label htmlFor="cliente-uso-cfdi" className="block text-xs font-medium text-gray-500 dark:text-gray-400 mb-1">
+                    Uso de CFDI *
+                  </label>
+                  <select
+                    id="cliente-uso-cfdi"
+                    value={usoCfdi}
+                    onChange={(e) => onUsoCfdiChange(e.target.value)}
+                    className="w-full border border-gray-300 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-100 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+                  >
+                    <option value="">Seleccionar uso...</option>
+                    {USOS_CFDI.map((u) => (
+                      <option key={u.value} value={u.value}>
+                        {u.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label htmlFor="cliente-cp-fiscal" className="block text-xs font-medium text-gray-500 dark:text-gray-400 mb-1">
+                    CP fiscal *
+                  </label>
+                  <input
+                    id="cliente-cp-fiscal"
+                    type="text"
+                    inputMode="numeric"
+                    value={cpFiscal}
+                    onChange={(e) =>
+                      onCpFiscalChange(e.target.value.replace(/\D/g, "").slice(0, 5))
+                    }
+                    maxLength={5}
+                    className="w-full border border-gray-300 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-100 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+                    placeholder="06450"
+                    aria-invalid={cpFiscal !== "" && !cpValido(cpFiscal)}
+                  />
+                  {cpFiscal !== "" && !cpValido(cpFiscal) && (
+                    <p className="mt-1 text-[11px] text-red-500">El CP debe tener 5 dígitos.</p>
+                  )}
+                </div>
+              </>
+            )}
           </div>
         )}
         </div>

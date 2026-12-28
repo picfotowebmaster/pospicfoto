@@ -1,5 +1,10 @@
 import { describe, it, expect, vi, afterEach } from "vitest";
-import { parsearRespuesta, timbrarTxt, construirEnvelope } from "./facturemosya";
+import {
+  parsearRespuesta,
+  timbrarTxt,
+  construirEnvelope,
+  FACTUREMOSYA_TIMEOUT_MS,
+} from "./facturemosya";
 
 const RESP_EXITO = `<?xml version="1.0"?>
 <Envelope>
@@ -68,7 +73,33 @@ describe("construirEnvelope", () => {
 
 describe("timbrarTxt", () => {
   afterEach(() => {
+    vi.useRealTimers();
     vi.unstubAllGlobals();
+  });
+
+  it("cancela la petición cuando el proveedor no responde a tiempo", async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(
+        (_url: string, init?: RequestInit) =>
+          new Promise((_resolve, reject) => {
+            init?.signal?.addEventListener("abort", () => {
+              const error = new Error("aborted");
+              error.name = "AbortError";
+              reject(error);
+            });
+          }),
+      ),
+    );
+
+    const promesa = timbrarTxt(
+      { url: "http://x", usuario: "u", password: "p" },
+      "documento",
+    );
+    const expectativa = expect(promesa).rejects.toThrow(/no respondió a tiempo/i);
+    await vi.advanceTimersByTimeAsync(FACTUREMOSYA_TIMEOUT_MS + 1000);
+    await expectativa;
   });
 
   it("lanza error con la respuesta cruda cuando no se reconoce", async () => {

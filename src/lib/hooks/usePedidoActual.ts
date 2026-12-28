@@ -25,7 +25,11 @@ interface PagosDivididosState {
   base: number;
   pagos: PagoDraft[];
 }
-import { cpValido, rfcValido } from "@/lib/utils/fiscal";
+import {
+  cpValido,
+  esRfcPublicoGeneral,
+  rfcValido,
+} from "@/lib/utils/fiscal";
 import { savePedidoDraft, getPedidoDraft, clearPedidoDraft } from "@/lib/offline/db";
 import { facturacionHabilitada } from "@/lib/config/features";
 
@@ -266,9 +270,11 @@ export function usePedidoActual(
     [lineas],
   );
 
+  const rfcPublicoGeneral = esRfcPublicoGeneral(cliente.rfc);
   const facturaValida =
     !facturacionHabilitada() ||
     !cliente.requiereFactura ||
+    rfcPublicoGeneral ||
     (cliente.email.trim() !== "" &&
       rfcValido(cliente.rfc) &&
       cliente.razonSocial.trim() !== "" &&
@@ -302,7 +308,7 @@ export function usePedidoActual(
     pendientes.push("Entidad emisora asignada");
   if (sucursalId === "") pendientes.push("Sucursal asignada");
   if (marcaIdActual === "") pendientes.push("Marca");
-  if (facturacionHabilitada() && cliente.requiereFactura) {
+  if (facturacionHabilitada() && cliente.requiereFactura && !rfcPublicoGeneral) {
     if (cliente.email.trim() === "") pendientes.push("Correo para factura");
     if (!rfcValido(cliente.rfc)) pendientes.push("RFC válido");
     if (cliente.razonSocial.trim() === "") pendientes.push("Razón social");

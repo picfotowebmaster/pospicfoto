@@ -140,6 +140,17 @@ describe("FormCliente", () => {
     expect(screen.queryByLabelText(/Razón social/i)).not.toBeInTheDocument();
   });
 
+  it("trata el RFC público en general como factura global", () => {
+    renderForm({ requiereFactura: true, rfc: "XAXX010101000" });
+
+    expect(
+      screen.getByText(/Público en general:.*factura global/i),
+    ).toBeInTheDocument();
+    expect(screen.queryByLabelText(/Razón social/i)).not.toBeInTheDocument();
+    expect(screen.queryByLabelText(/Régimen fiscal/i)).not.toBeInTheDocument();
+    expect(screen.queryByLabelText(/CP fiscal/i)).not.toBeInTheDocument();
+  });
+
   it("notifica el cambio del switch de factura", async () => {
     const user = userEvent.setup();
     const onRequiereFacturaChange = vi.fn();

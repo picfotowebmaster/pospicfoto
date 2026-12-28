@@ -171,8 +171,8 @@ export async function enviarFacturaPorCorreo({
   adjuntos = [],
 }: EnviarFacturaParams): Promise<string | null> {
   const enlaces = [
-    pdfUrl ? `<a href="${pdfUrl}">Descargar PDF</a>` : "",
-    xmlUrl ? `<a href="${xmlUrl}">Ver XML</a>` : "",
+    pdfUrl ? `<a href="${escaparHtml(pdfUrl)}">Descargar PDF</a>` : "",
+    xmlUrl ? `<a href="${escaparHtml(xmlUrl)}">Ver XML</a>` : "",
   ]
     .filter(Boolean)
     .join(" &nbsp;·&nbsp; ");
@@ -180,11 +180,11 @@ export async function enviarFacturaPorCorreo({
   const html = `
     <div style="font-family: Arial, sans-serif; color: #1f2937;">
       <h2 style="margin:0 0 8px;">Factura emitida</h2>
-      <p>Hola ${clienteNombre}, tu factura ha sido emitida correctamente.</p>
+      <p>Hola ${escaparHtml(clienteNombre)}, tu factura ha sido emitida correctamente.</p>
       <table style="font-size:14px; margin:12px 0;">
-        ${emisorNombre ? `<tr><td><strong>Emisor:</strong></td><td>${emisorNombre}</td></tr>` : ""}
-        <tr><td><strong>Pedido:</strong></td><td>${numeroPedido}</td></tr>
-        <tr><td><strong>UUID:</strong></td><td>${uuid}</td></tr>
+        ${emisorNombre ? `<tr><td><strong>Emisor:</strong></td><td>${escaparHtml(emisorNombre)}</td></tr>` : ""}
+        <tr><td><strong>Pedido:</strong></td><td>${escaparHtml(numeroPedido)}</td></tr>
+        <tr><td><strong>UUID:</strong></td><td>${escaparHtml(uuid)}</td></tr>
       </table>
       ${enlaces ? `<p>${enlaces}</p>` : ""}
       <p style="color:#6b7280; font-size:12px;">Adjuntamos el PDF y XML de tu factura.</p>
@@ -214,8 +214,8 @@ export async function enviarFacturaGlobalPorCorreo({
   adjuntos = [],
 }: EnviarFacturaGlobalParams): Promise<string | null> {
   const enlaces = [
-    pdfUrl ? `<a href="${pdfUrl}">Descargar PDF</a>` : "",
-    xmlUrl ? `<a href="${xmlUrl}">Ver XML</a>` : "",
+    pdfUrl ? `<a href="${escaparHtml(pdfUrl)}">Descargar PDF</a>` : "",
+    xmlUrl ? `<a href="${escaparHtml(xmlUrl)}">Ver XML</a>` : "",
   ]
     .filter(Boolean)
     .join(" &nbsp;·&nbsp; ");
@@ -223,14 +223,14 @@ export async function enviarFacturaGlobalPorCorreo({
   const html = `
     <div style="font-family: Arial, sans-serif; color: #1f2937;">
       <h2 style="margin:0 0 8px;">Factura global emitida</h2>
-      <p>Se emitió la factura global correspondiente al periodo <strong>${periodo}</strong>.</p>
+      <p>Se emitió la factura global correspondiente al periodo <strong>${escaparHtml(periodo)}</strong>.</p>
       <table style="font-size:14px; margin:12px 0;">
-        ${emisorNombre ? `<tr><td><strong>Emisor:</strong></td><td>${emisorNombre}</td></tr>` : ""}
-        <tr><td><strong>Periodo:</strong></td><td>${periodo}</td></tr>
-        <tr><td><strong>Folio:</strong></td><td>${folio}</td></tr>
-        <tr><td><strong>Tickets:</strong></td><td>${pedidosCount}</td></tr>
+        ${emisorNombre ? `<tr><td><strong>Emisor:</strong></td><td>${escaparHtml(emisorNombre)}</td></tr>` : ""}
+        <tr><td><strong>Periodo:</strong></td><td>${escaparHtml(periodo)}</td></tr>
+        <tr><td><strong>Folio:</strong></td><td>${escaparHtml(folio)}</td></tr>
+        <tr><td><strong>Tickets:</strong></td><td>${escaparHtml(pedidosCount)}</td></tr>
         <tr><td><strong>Total:</strong></td><td>$${total.toFixed(2)}</td></tr>
-        <tr><td><strong>UUID:</strong></td><td>${uuid}</td></tr>
+        <tr><td><strong>UUID:</strong></td><td>${escaparHtml(uuid)}</td></tr>
       </table>
       ${enlaces ? `<p>${enlaces}</p>` : ""}
       <p style="color:#6b7280; font-size:12px;">Adjuntamos el PDF y XML de la factura global.</p>

@@ -267,6 +267,10 @@ export interface Pedido {
   factura_cancelacion_acuse?: string | null;
   factura_serie?: string | null;
   factura_folio?: string | null;
+  factura_procesando_desde?: string | null;
+  factura_anterior_uuid?: string | null;
+  factura_anterior_serie?: string | null;
+  factura_anterior_folio?: string | null;
   factura_global_id?: string | null;
   factura_global_incluida_en?: string | null;
   fecha_pago_total?: string | null;

@@ -5,8 +5,14 @@ import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { useToast } from "@/components/ui/Toast";
 import { PedidoTimeline } from "@/components/pedidos/PedidoTimeline";
+import {
+  ModalDatosFiscales,
+  type DatosFiscalesForm,
+} from "@/components/facturacion/ModalDatosFiscales";
+import { ModalConfirmarFactura } from "@/components/facturacion/ModalConfirmarFactura";
 import { fetchEntidadesEmisoras } from "@/lib/services/entidadesEmisoras";
-import { pedidoPagado } from "@/lib/utils/fiscal";
+import { actualizarDatosFiscalesPedido } from "@/lib/services/pedidos";
+import { datosFiscalesCompletos, pedidoPagado } from "@/lib/utils/fiscal";
 import type { Pedido } from "@/lib/supabase/types";
 
 const COLOR_PAGO: Record<string, string> = {
@@ -42,6 +48,16 @@ export function FacturasTable({ pedidos, onFacturado }: FacturasTableProps) {
   const [motivo, setMotivo] = useState("02");
   const [uuidRelacionado, setUuidRelacionado] = useState("");
   const [entidades, setEntidades] = useState<Map<string, string>>(new Map());
+  const [actualizandoEstatus, setActualizandoEstatus] = useState<string | null>(
+    null,
+  );
+  const [reenviandoFactura, setReenviandoFactura] = useState<string | null>(
+    null,
+  );
+  const [pedidoDatosFiscales, setPedidoDatosFiscales] = useState<Pedido | null>(
+    null,
+  );
+  const [pedidoConfirmar, setPedidoConfirmar] = useState<Pedido | null>(null);
 
   useEffect(() => {
     fetchEntidadesEmisoras()
@@ -53,7 +69,43 @@ export function FacturasTable({ pedidos, onFacturado }: FacturasTableProps) {
       .catch(() => {});
   }, []);
 
-  async function handleFacturar(pedido: Pedido) {
+  function solicitarFacturar(pedido: Pedido) {
+    if (datosFiscalesCompletos(pedido)) {
+      setPedidoConfirmar(pedido);
+    } else {
+      setPedidoDatosFiscales(pedido);
+    }
+  }
+
+  async function guardarDatosFiscales(
+    datos: DatosFiscalesForm,
+    facturar: boolean,
+  ) {
+    if (!pedidoDatosFiscales) return;
+    const pedido = pedidoDatosFiscales;
+    await actualizarDatosFiscalesPedido(pedido.id, {
+      ...datos,
+      cliente_telefono: pedido.cliente_telefono ?? undefined,
+    });
+    setPedidoDatosFiscales(null);
+    if (facturar) {
+      showSuccess("Datos fiscales guardados. Emitiendo factura...");
+      const emitida = await emitirFactura({ ...pedido, ...datos });
+      if (!emitida) onFacturado();
+    } else {
+      showSuccess("Datos fiscales guardados.");
+      onFacturado();
+    }
+  }
+
+  async function confirmarEmision() {
+    if (!pedidoConfirmar) return;
+    const pedido = pedidoConfirmar;
+    await emitirFactura(pedido);
+    setPedidoConfirmar(null);
+  }
+
+  async function emitirFactura(pedido: Pedido): Promise<boolean> {
     setFacturando(pedido.id);
     try {
       const res = await fetch("/api/facturacion", {
@@ -64,8 +116,12 @@ export function FacturasTable({ pedidos, onFacturado }: FacturasTableProps) {
       const data = await res.json();
       if (!res.ok || !data.success) {
         showError(data.error || "Error al emitir la factura");
+        return false;
       } else if (data.yaEmitida) {
         showSuccess("La factura ya estaba emitida.");
+        onFacturado();
+      } else if (data.advertencia) {
+        showSuccess(`Factura emitida con advertencias: ${data.advertencia}`);
         onFacturado();
       } else if (data.emailEnviado) {
         showSuccess(`Factura emitida y enviada a ${pedido.cliente_email}`);
@@ -77,8 +133,10 @@ export function FacturasTable({ pedidos, onFacturado }: FacturasTableProps) {
         showSuccess("Factura emitida correctamente");
         onFacturado();
       }
+      return true;
     } catch {
       showError("Error de conexión al emitir la factura");
+      return false;
     } finally {
       setFacturando(null);
     }
@@ -148,6 +206,54 @@ export function FacturasTable({ pedidos, onFacturado }: FacturasTableProps) {
     }
   }
 
+  async function handleActualizarEstatus(pedido: Pedido) {
+    setActualizandoEstatus(pedido.id);
+    try {
+      const res = await fetch("/api/facturacion/cancelar/estado", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id: pedido.numero_pedido || pedido.id }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.success) {
+        showError(data.error || "Error al actualizar el estatus");
+      } else if (data.estado === "cancelada") {
+        showSuccess("Factura cancelada confirmada.");
+        onFacturado();
+      } else {
+        showSuccess(
+          "La cancelación sigue en espera de aceptación del receptor.",
+        );
+        onFacturado();
+      }
+    } catch {
+      showError("Error de conexión al actualizar el estatus");
+    } finally {
+      setActualizandoEstatus(null);
+    }
+  }
+
+  async function handleReenviarFactura(pedido: Pedido) {
+    setReenviandoFactura(pedido.id);
+    try {
+      const res = await fetch("/api/facturacion/reenviar", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id: pedido.numero_pedido || pedido.id }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.success) {
+        showError(data.error || "Error al reenviar la factura");
+      } else {
+        showSuccess(`Factura reenviada a ${data.destinatario || pedido.cliente_email}`);
+      }
+    } catch {
+      showError("Error de conexión al reenviar la factura");
+    } finally {
+      setReenviandoFactura(null);
+    }
+  }
+
   return (
     <div className="overflow-x-auto">
       <table className="w-full text-sm text-left">
@@ -173,9 +279,17 @@ export function FacturasTable({ pedidos, onFacturado }: FacturasTableProps) {
             const facturandoEste = facturando === p.id;
             const cancelada = p.factura_estado === "cancelada";
             const pendiente = p.factura_estado === "cancelacion_pendiente";
+            const revision = p.factura_estado === "revision";
+            const procesando = p.factura_estado === "procesando";
+            const errorFactura = p.factura_estado === "error";
             const pagado = pedidoPagado(p);
-            const tieneRfc = Boolean(p.cliente_rfc?.trim());
             const enGlobal = Boolean(p.factura_global_id);
+            const datosCompletos = datosFiscalesCompletos(p);
+            const faltaDatosFiscales =
+              pagado &&
+              !datosCompletos &&
+              !p.factura_global_id &&
+              !p.factura_uuid;
             return (
               <tr
                 key={p.id}
@@ -215,6 +329,22 @@ export function FacturasTable({ pedidos, onFacturado }: FacturasTableProps) {
                     <span className="inline-block px-2 py-0.5 rounded-full text-xs font-medium bg-amber-100 text-amber-700">
                       Canc. pendiente
                     </span>
+                  ) : revision ? (
+                    <span className="inline-block px-2 py-0.5 rounded-full text-xs font-medium bg-red-100 text-red-700">
+                      Requiere revisión
+                    </span>
+                  ) : procesando ? (
+                    <span className="inline-block px-2 py-0.5 rounded-full text-xs font-medium bg-blue-100 text-blue-700">
+                      En proceso
+                    </span>
+                  ) : errorFactura ? (
+                    <span className="inline-block px-2 py-0.5 rounded-full text-xs font-medium bg-red-100 text-red-700">
+                      Error
+                    </span>
+                  ) : p.requiere_factura && faltaDatosFiscales ? (
+                    <span className="inline-block px-2 py-0.5 rounded-full text-xs font-medium bg-amber-100 text-amber-700">
+                      Falta datos fiscales
+                    </span>
                   ) : p.factura_uuid ? (
                     <span className="inline-block px-2 py-0.5 rounded-full text-xs font-medium bg-green-100 text-green-700">
                       Emitida
@@ -231,6 +361,17 @@ export function FacturasTable({ pedidos, onFacturado }: FacturasTableProps) {
                   {p.factura_uuid && (p.factura_folio || p.factura_serie) && (
                     <div className="mt-1 font-mono text-[11px] text-gray-500 dark:text-gray-400">
                       {(p.factura_serie || "") + (p.factura_folio || "")}
+                    </div>
+                  )}
+                  {p.factura_error && !cancelada && (
+                    <div
+                      className={`mt-1 max-w-[260px] text-[11px] ${
+                        revision || errorFactura
+                          ? "text-red-600 dark:text-red-400"
+                          : "text-amber-600 dark:text-amber-400"
+                      }`}
+                    >
+                      {p.factura_error}
                     </div>
                   )}
                 </td>
@@ -262,39 +403,92 @@ export function FacturasTable({ pedidos, onFacturado }: FacturasTableProps) {
                     </button>
                     {p.factura_uuid ? (
                       <>
-                        {p.factura_pdf_url && (
-                          <a
-                            href={p.factura_pdf_url}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="text-xs text-blue-600 hover:text-blue-800 cursor-pointer"
-                            title="Descargar factura PDF"
-                          >
-                            PDF
-                          </a>
+                        {!cancelada && (
+                          <>
+                            {p.factura_pdf_url && (
+                              <a
+                                href={`/api/facturacion/archivo?pedidoId=${encodeURIComponent(p.id)}&tipo=pdf`}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="text-xs text-blue-600 hover:text-blue-800 cursor-pointer"
+                                title="Descargar factura PDF"
+                              >
+                                PDF
+                              </a>
+                            )}
+                            {p.factura_xml_url && (
+                              <a
+                                href={`/api/facturacion/archivo?pedidoId=${encodeURIComponent(p.id)}&tipo=xml`}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="text-xs text-blue-600 hover:text-blue-800 cursor-pointer"
+                                title="Ver XML"
+                              >
+                                XML
+                              </a>
+                            )}
+                            {p.cliente_email && (
+                              <button
+                                type="button"
+                                onClick={() => handleReenviarFactura(p)}
+                                disabled={reenviandoFactura === p.id}
+                                className="text-xs rounded px-1.5 py-0.5 transition-colors cursor-pointer disabled:opacity-50 text-blue-600 hover:text-blue-800 hover:bg-blue-50"
+                                title="Reenviar factura por correo"
+                              >
+                                {reenviandoFactura === p.id ? "..." : "Reenviar"}
+                              </button>
+                            )}
+                            {pendiente ? (
+                              <button
+                                type="button"
+                                onClick={() => handleActualizarEstatus(p)}
+                                disabled={actualizandoEstatus === p.id}
+                                className="text-xs rounded px-1.5 py-0.5 transition-colors cursor-pointer disabled:opacity-50 text-amber-700 hover:text-amber-900 hover:bg-amber-50"
+                                title="Consultar estatus de cancelación"
+                              >
+                                {actualizandoEstatus === p.id
+                                  ? "..."
+                                  : "Actualizar estatus"}
+                              </button>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => handleCancelar(p)}
+                                className="text-xs rounded px-1.5 py-0.5 transition-colors cursor-pointer text-red-600 hover:text-red-800 hover:bg-red-50"
+                                title="Cancelar factura"
+                              >
+                                Cancelar
+                              </button>
+                            )}
+                          </>
                         )}
-                        {p.factura_xml_url && (
-                          <a
-                            href={p.factura_xml_url}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="text-xs text-blue-600 hover:text-blue-800 cursor-pointer"
-                            title="Ver XML"
-                          >
-                            XML
-                          </a>
-                        )}
-                        {!cancelada && !pendiente && (
+                        {cancelada && pagado && (
                           <button
                             type="button"
-                            onClick={() => handleCancelar(p)}
-                            className="text-xs rounded px-1.5 py-0.5 transition-colors cursor-pointer text-red-600 hover:text-red-800 hover:bg-red-50"
-                            title="Cancelar factura"
+                            onClick={() => solicitarFacturar(p)}
+                            disabled={facturandoEste}
+                            className="text-xs rounded px-1.5 py-0.5 transition-colors cursor-pointer disabled:opacity-50 text-green-600 hover:text-green-800 hover:bg-green-50"
+                            title="Emitir una nueva factura"
                           >
-                            Cancelar
+                            {facturandoEste
+                              ? "..."
+                              : datosCompletos
+                                ? "Facturar de nuevo"
+                                : "Datos fiscales"}
                           </button>
                         )}
                       </>
+                    ) : revision ? (
+                      <span
+                        className="text-xs text-red-600 dark:text-red-400"
+                        title="Revisa la factura directamente en FacturemosYa antes de continuar"
+                      >
+                        Revisar en FacturemosYa
+                      </span>
+                    ) : procesando ? (
+                      <span className="text-xs text-blue-600 dark:text-blue-400">
+                        En proceso
+                      </span>
                     ) : enGlobal ? (
                       <span
                         className="text-xs text-indigo-600 dark:text-indigo-400"
@@ -302,16 +496,32 @@ export function FacturasTable({ pedidos, onFacturado }: FacturasTableProps) {
                       >
                         Global
                       </span>
-                    ) : pagado && tieneRfc ? (
-                      <button
-                        type="button"
-                        onClick={() => handleFacturar(p)}
-                        disabled={facturandoEste}
-                        className="text-xs rounded px-1.5 py-0.5 transition-colors cursor-pointer disabled:opacity-50 text-green-600 hover:text-green-800 hover:bg-green-50"
-                        title="Emitir factura"
-                      >
-                        {facturandoEste ? "..." : "Facturar"}
-                      </button>
+                    ) : pagado ? (
+                      datosCompletos ? (
+                        <button
+                          type="button"
+                          onClick={() => solicitarFacturar(p)}
+                          disabled={facturandoEste}
+                          className="text-xs rounded px-1.5 py-0.5 transition-colors cursor-pointer disabled:opacity-50 text-green-600 hover:text-green-800 hover:bg-green-50"
+                          title="Emitir factura"
+                        >
+                          {facturandoEste
+                            ? "..."
+                            : errorFactura
+                              ? "Reintentar"
+                              : "Facturar"}
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => solicitarFacturar(p)}
+                          disabled={facturandoEste}
+                          className="text-xs rounded px-1.5 py-0.5 transition-colors cursor-pointer disabled:opacity-50 text-amber-700 hover:text-amber-900 hover:bg-amber-50"
+                          title="Capturar datos fiscales para facturar"
+                        >
+                          {facturandoEste ? "..." : "Datos fiscales"}
+                        </button>
+                      )
                     ) : (
                       <span
                         className="text-xs text-gray-400 dark:text-gray-500 cursor-not-allowed"
@@ -408,6 +618,24 @@ export function FacturasTable({ pedidos, onFacturado }: FacturasTableProps) {
             </div>
           </div>
         </div>
+      )}
+
+      {pedidoDatosFiscales && (
+        <ModalDatosFiscales
+          pedido={pedidoDatosFiscales}
+          onClose={() => setPedidoDatosFiscales(null)}
+          onGuardar={(datos) => guardarDatosFiscales(datos, false)}
+          onGuardarYFacturar={(datos) => guardarDatosFiscales(datos, true)}
+        />
+      )}
+
+      {pedidoConfirmar && (
+        <ModalConfirmarFactura
+          pedido={pedidoConfirmar}
+          emitiendo={facturando === pedidoConfirmar.id}
+          onClose={() => setPedidoConfirmar(null)}
+          onConfirm={confirmarEmision}
+        />
       )}
 
       {detalleModal && (

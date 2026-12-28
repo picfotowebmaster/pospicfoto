@@ -77,7 +77,16 @@ describe("pedidoAptoParaGlobal", () => {
     expect(pedidoAptoParaGlobal(pedido())).toBe(true);
   });
 
-  it("rechaza pedidos con RFC", () => {
+  it("acepta pedidos con RFC de público en general", () => {
+    expect(
+      pedidoAptoParaGlobal(pedido({ cliente_rfc: "XAXX010101000" })),
+    ).toBe(true);
+    expect(
+      pedidoAptoParaGlobal(pedido({ cliente_rfc: "xaxx010101000" })),
+    ).toBe(true);
+  });
+
+  it("rechaza pedidos con RFC distinto al público en general", () => {
     expect(
       pedidoAptoParaGlobal(pedido({ cliente_rfc: "ABC010101AB1" })),
     ).toBe(false);

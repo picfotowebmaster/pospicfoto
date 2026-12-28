@@ -22,14 +22,22 @@ interface FacturaGlobalPanelProps {
 }
 
 function periodoActual(): string {
-  const hoy = new Date();
-  return `${hoy.getFullYear()}-${String(hoy.getMonth() + 1).padStart(2, "0")}`;
+  const partes: Record<string, string> = {};
+  for (const parte of new Intl.DateTimeFormat("en-CA", {
+    timeZone: "America/Mexico_City",
+    year: "numeric",
+    month: "2-digit",
+  }).formatToParts(new Date())) {
+    if (parte.type !== "literal") partes[parte.type] = parte.value;
+  }
+  return `${partes.year}-${partes.month}`;
 }
 
 function colorEstado(estado: string): string {
   if (estado === "emitida") return "bg-green-500";
   if (estado === "cancelada") return "bg-gray-500";
-  if (estado === "error") return "bg-red-500";
+  if (estado === "error" || estado === "revision") return "bg-red-500";
+  if (estado === "procesando") return "bg-blue-500";
   if (estado === "cancelacion_pendiente") return "bg-amber-500";
   return "bg-yellow-500";
 }
@@ -38,6 +46,8 @@ function labelEstado(estado: string): string {
   if (estado === "emitida") return "Emitida";
   if (estado === "cancelada") return "Cancelada";
   if (estado === "error") return "Error";
+  if (estado === "revision") return "Requiere revisión";
+  if (estado === "procesando") return "En proceso";
   if (estado === "cancelacion_pendiente") return "Cancelación pendiente";
   return "Pendiente";
 }
@@ -61,11 +71,23 @@ export function FacturaGlobalPanel({ onEmitida }: FacturaGlobalPanelProps) {
     folio: string;
     emailEnviado: boolean;
     emailError: string | null;
+    advertencia: string | null;
   } | null>(null);
   const [cancelando, setCancelando] = useState<FacturaGlobal | null>(null);
   const [motivo, setMotivo] = useState("02");
   const [uuidRelacionado, setUuidRelacionado] = useState("");
   const [cancelandoEnvio, setCancelandoEnvio] = useState(false);
+  const [vistaPrevia, setVistaPrevia] = useState<{
+    pedidosCount: number;
+    subtotal: number;
+    iva: number;
+    total: number;
+    periodoActual: string;
+  } | null>(null);
+  const [cargandoVistaPrevia, setCargandoVistaPrevia] = useState(false);
+  const [actualizandoEstatus, setActualizandoEstatus] = useState<string | null>(
+    null,
+  );
 
   const consultar = useCallback(
     (paginaActual: number, periodoFiltro: string) => {
@@ -116,6 +138,68 @@ export function FacturaGlobalPanel({ onEmitida }: FacturaGlobalPanelProps) {
   }, []);
 
   const totalPaginas = Math.max(1, Math.ceil(totalGlobales / POR_PAGINA));
+  const periodoEsActual =
+    periodo === (vistaPrevia?.periodoActual ?? periodoActual());
+
+  async function cargarVistaPrevia() {
+    if (!entidadId || !periodo) {
+      showError("Selecciona la razón social y el periodo.");
+      return;
+    }
+    setCargandoVistaPrevia(true);
+    try {
+      const params = new URLSearchParams({
+        periodo,
+        entidad_emisora_id: entidadId,
+      });
+      const res = await fetch(
+        `/api/facturacion/global/preview?${params.toString()}`,
+      );
+      const data = await res.json();
+      if (!res.ok || data.error) {
+        showError(data.error || "Error al calcular la vista previa");
+        return;
+      }
+      setVistaPrevia({
+        pedidosCount: Number(data.pedidosCount ?? 0),
+        subtotal: Number(data.subtotal ?? 0),
+        iva: Number(data.iva ?? 0),
+        total: Number(data.total ?? 0),
+        periodoActual: String(data.periodoActual ?? periodoActual()),
+      });
+    } catch {
+      showError("Error de conexión al calcular la vista previa");
+    } finally {
+      setCargandoVistaPrevia(false);
+    }
+  }
+
+  async function handleActualizarEstatus(global: FacturaGlobal) {
+    setActualizandoEstatus(global.id);
+    try {
+      const res = await fetch("/api/facturacion/global/cancelar/estado", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id: global.id }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.success) {
+        showError(data.error || "Error al actualizar el estatus");
+      } else if (data.estado === "cancelada") {
+        showSuccess("Factura global cancelada confirmada.");
+      } else {
+        showSuccess(
+          "La cancelación sigue en espera de aceptación del receptor.",
+        );
+      }
+      await cargar();
+      onEmitida?.();
+    } catch {
+      showError("Error de conexión al actualizar el estatus");
+    } finally {
+      setActualizandoEstatus(null);
+    }
+  }
 
   async function emitir() {
     if (!entidadId) {
@@ -148,10 +232,18 @@ export function FacturaGlobalPanel({ onEmitida }: FacturaGlobalPanelProps) {
         folio: String(data.folio ?? ""),
         emailEnviado: Boolean(data.emailEnviado),
         emailError: data.emailError ? String(data.emailError) : null,
+        advertencia: data.advertencia ? String(data.advertencia) : null,
       });
-      showSuccess(
-        `Factura global emitida (${data.pedidosCount ?? 0} pedidos)`,
-      );
+      setVistaPrevia(null);
+      if (data.advertencia) {
+        showSuccess(
+          `Factura global emitida con advertencias: ${data.advertencia}`,
+        );
+      } else {
+        showSuccess(
+          `Factura global emitida (${data.pedidosCount ?? 0} pedidos)`,
+        );
+      }
       if (pagina !== 1) {
         setPagina(1);
       } else {
@@ -233,7 +325,10 @@ export function FacturaGlobalPanel({ onEmitida }: FacturaGlobalPanelProps) {
             <select
               id="entidad-global"
               value={entidadId}
-              onChange={(e) => setEntidadId(e.target.value)}
+              onChange={(e) => {
+                setEntidadId(e.target.value);
+                setVistaPrevia(null);
+              }}
               className="border border-gray-300 dark:border-gray-600 rounded-lg px-2.5 py-1.5 text-sm bg-white dark:bg-gray-800 dark:text-gray-100 focus:outline-none focus:ring-2 focus:ring-blue-500"
             >
               <option value="">Seleccionar...</option>
@@ -255,10 +350,21 @@ export function FacturaGlobalPanel({ onEmitida }: FacturaGlobalPanelProps) {
               id="periodo-global"
               type="month"
               value={periodo}
-              onChange={(e) => setPeriodo(e.target.value)}
+              onChange={(e) => {
+                setPeriodo(e.target.value);
+                setVistaPrevia(null);
+              }}
               className="border border-gray-300 dark:border-gray-600 rounded-lg px-2.5 py-1.5 text-sm bg-white dark:bg-gray-800 dark:text-gray-100 focus:outline-none focus:ring-2 focus:ring-blue-500"
             />
           </div>
+          <Button
+            size="sm"
+            variant="ghost"
+            onClick={cargarVistaPrevia}
+            disabled={cargandoVistaPrevia || emitiendo || !periodo || !entidadId}
+          >
+            {cargandoVistaPrevia ? "Calculando..." : "Vista previa"}
+          </Button>
           <Button
             size="sm"
             variant="success"
@@ -279,6 +385,33 @@ export function FacturaGlobalPanel({ onEmitida }: FacturaGlobalPanelProps) {
           </Button>
         </div>
       </div>
+
+      {periodoEsActual && (
+        <div className="bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800 rounded-lg p-2.5 text-xs text-amber-800 dark:text-amber-200">
+          Estás por emitir la factura global del mes en curso ({periodo}). Los
+          pedidos pagados después de esta emisión quedarán para el siguiente
+          periodo.
+        </div>
+      )}
+
+      {vistaPrevia && (
+        <div className="bg-blue-50 dark:bg-blue-900/20 border border-blue-200 dark:border-blue-800 rounded-lg p-3 text-xs text-blue-800 dark:text-blue-200 space-y-1">
+          <p className="font-semibold">
+            Vista previa del periodo {periodo}
+          </p>
+          <p>
+            Pedidos elegibles: {vistaPrevia.pedidosCount} · Subtotal: $
+            {vistaPrevia.subtotal.toFixed(2)} · IVA: $
+            {vistaPrevia.iva.toFixed(2)} · Total: $
+            {vistaPrevia.total.toFixed(2)}
+          </p>
+          {vistaPrevia.pedidosCount === 0 && (
+            <p className="text-amber-700 dark:text-amber-300">
+              No hay pedidos pendientes de incluir en este periodo.
+            </p>
+          )}
+        </div>
+      )}
 
       {resultado && (
         <div className="bg-green-50 dark:bg-green-900/20 border border-green-200 dark:border-green-800 rounded-lg p-3 text-sm">
@@ -302,6 +435,11 @@ export function FacturaGlobalPanel({ onEmitida }: FacturaGlobalPanelProps) {
             <p className="text-xs text-amber-700 dark:text-amber-300 mt-1">
               {resultado.emailError ||
                 "No se pudo enviar por correo al contador."}
+            </p>
+          )}
+          {resultado.advertencia && (
+            <p className="text-xs text-amber-700 dark:text-amber-300 mt-1">
+              {resultado.advertencia}
             </p>
           )}
           <div className="flex gap-3 mt-2">
@@ -412,11 +550,27 @@ export function FacturaGlobalPanel({ onEmitida }: FacturaGlobalPanelProps) {
                       <Badge color={colorEstado(g.estado)}>
                         {labelEstado(g.estado)}
                       </Badge>
+                      {g.error && g.estado !== "emitida" && (
+                        <div
+                          className={`mt-1 max-w-[220px] text-[10px] ${
+                            g.estado === "error" || g.estado === "revision"
+                              ? "text-red-600 dark:text-red-400"
+                              : "text-amber-600 dark:text-amber-400"
+                          }`}
+                        >
+                          {g.error}
+                        </div>
+                      )}
+                      {g.error && g.estado === "emitida" && (
+                        <div className="mt-1 max-w-[220px] text-[10px] text-amber-600 dark:text-amber-400">
+                          {g.error}
+                        </div>
+                      )}
                     </td>
                     <td className="py-1.5 text-right space-x-2 whitespace-nowrap">
                       {g.pdf_url && (
                         <a
-                          href={g.pdf_url}
+                          href={`/api/facturacion/archivo?globalId=${encodeURIComponent(g.id)}&tipo=pdf`}
                           target="_blank"
                           rel="noreferrer"
                           className="text-blue-600 hover:underline"
@@ -426,7 +580,7 @@ export function FacturaGlobalPanel({ onEmitida }: FacturaGlobalPanelProps) {
                       )}
                       {g.xml_url && (
                         <a
-                          href={g.xml_url}
+                          href={`/api/facturacion/archivo?globalId=${encodeURIComponent(g.id)}&tipo=xml`}
                           target="_blank"
                           rel="noreferrer"
                           className="text-blue-600 hover:underline"
@@ -444,9 +598,23 @@ export function FacturaGlobalPanel({ onEmitida }: FacturaGlobalPanelProps) {
                           Cancelar
                         </button>
                       )}
+                      {g.estado === "cancelacion_pendiente" && (
+                        <button
+                          type="button"
+                          onClick={() => handleActualizarEstatus(g)}
+                          disabled={actualizandoEstatus === g.id}
+                          className="text-amber-700 hover:text-amber-900 cursor-pointer disabled:opacity-50"
+                          title="Consultar estatus de cancelación"
+                        >
+                          {actualizandoEstatus === g.id
+                            ? "..."
+                            : "Actualizar estatus"}
+                        </button>
+                      )}
                       {!g.pdf_url &&
                         !g.xml_url &&
-                        g.estado !== "emitida" && (
+                        g.estado !== "emitida" &&
+                        g.estado !== "cancelacion_pendiente" && (
                           <span className="text-gray-400">—</span>
                         )}
                     </td>

@@ -66,12 +66,44 @@ export function desglosarTotales(
   return { detalles, subtotal, iva, total };
 }
 
+const UUID_FACTURA_RE =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+const TZ_MEXICO = "America/Mexico_City";
+
+const formateadorFechaMexico = new Intl.DateTimeFormat("en-CA", {
+  timeZone: TZ_MEXICO,
+  year: "numeric",
+  month: "2-digit",
+  day: "2-digit",
+  hour: "2-digit",
+  minute: "2-digit",
+  second: "2-digit",
+  hourCycle: "h23",
+});
+
 function pad(n: number): string {
   return String(n).padStart(2, "0");
 }
 
 export function formatearFechaISO(fecha: Date): string {
-  return `${fecha.getFullYear()}-${pad(fecha.getMonth() + 1)}-${pad(fecha.getDate())}T${pad(fecha.getHours())}:${pad(fecha.getMinutes())}:${pad(fecha.getSeconds())}`;
+  const partes: Record<string, string> = {};
+  for (const parte of formateadorFechaMexico.formatToParts(fecha)) {
+    if (parte.type !== "literal") partes[parte.type] = parte.value;
+  }
+  return `${partes.year}-${partes.month}-${partes.day}T${partes.hour}:${partes.minute}:${partes.second}`;
+}
+
+export function extraerUUIDTimbre(timbrefiscal?: string | null): string {
+  if (!timbrefiscal) return "";
+  const candidato = (timbrefiscal.split("|")[1] ?? "").trim();
+  return UUID_FACTURA_RE.test(candidato) ? candidato : "";
+}
+
+export function pareceXmlCfdi(valor?: string | null): boolean {
+  const texto = (valor ?? "").trim();
+  if (!texto.startsWith("<")) return false;
+  return /<(?:[A-Za-z0-9_-]+:)?Comprobante\b/.test(texto);
 }
 
 function sanitizar(valor: string): string {
@@ -111,8 +143,12 @@ export function construirDocumentoTxt(
   const esGlobal = config.global ?? !config.receptor;
 
   if (esGlobal) {
-    const mesGlobal = config.periodoGlobal?.mes ?? fecha.getMonth() + 1;
-    const anioGlobal = config.periodoGlobal?.anio ?? fecha.getFullYear();
+    const [anioFecha, mesFecha] = formatearFechaISO(fecha)
+      .slice(0, 7)
+      .split("-")
+      .map(Number);
+    const mesGlobal = config.periodoGlobal?.mes ?? mesFecha;
+    const anioGlobal = config.periodoGlobal?.anio ?? anioFecha;
     registros.push(
       `IGL|||Periodicidad|04||Meses|${pad(mesGlobal)}||Año|${anioGlobal}`,
     );

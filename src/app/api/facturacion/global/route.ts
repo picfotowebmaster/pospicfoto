@@ -5,6 +5,8 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import {
   construirDocumentoTxt,
   desglosarTotales,
+  extraerUUIDTimbre,
+  pareceXmlCfdi,
 } from "@/lib/services/facturacion";
 import {
   calcularPeriodo,
@@ -19,19 +21,41 @@ import {
   enviarFacturaGlobalPorCorreo,
   type AdjuntoCorreo,
 } from "@/lib/services/email";
-import { resolverConfigFacturacion } from "@/lib/services/facturacionConfig";
+import {
+  resolverConfigFacturacion,
+  validarConfigFacturacion,
+} from "@/lib/services/facturacionConfig";
+import { puedeOperarFacturacion } from "@/lib/utils/roles";
 import type { EntidadEmisora, Pedido } from "@/lib/supabase/types";
 import {
   facturacionHabilitada,
   MENSAJE_FACTURACION_DESHABILITADA,
 } from "@/lib/config/features";
 
-const ROLES_PERMITIDOS = ["contador", "admin", "superadmin"];
+const ESTADOS_ACTIVOS = [
+  "procesando",
+  "pendiente",
+  "emitida",
+  "cancelacion_pendiente",
+  "revision",
+];
 
-function extraerUUID(timbrefiscal?: string): string {
-  if (!timbrefiscal) return "";
-  const partes = timbrefiscal.split("|");
-  return partes[1] ?? "";
+type AdminClient = ReturnType<typeof createAdminClient>;
+
+async function actualizarGlobal(
+  admin: AdminClient,
+  id: string,
+  cambios: Record<string, unknown>,
+): Promise<boolean> {
+  const { error } = await admin
+    .from("facturas_globales")
+    .update(cambios)
+    .eq("id", id);
+  if (error) {
+    console.error("No se pudo actualizar la factura global:", error);
+    return false;
+  }
+  return true;
 }
 
 export async function POST(request: NextRequest) {
@@ -77,7 +101,7 @@ export async function POST(request: NextRequest) {
     .eq("id", user.id)
     .single();
 
-  if (!profile || !ROLES_PERMITIDOS.includes(profile.rol)) {
+  if (!profile || !puedeOperarFacturacion(profile.rol)) {
     return NextResponse.json({ error: "No autorizado" }, { status: 403 });
   }
 
@@ -130,6 +154,48 @@ export async function POST(request: NextRequest) {
   }
 
   const configFacturacion = resolverConfigFacturacion(entidad);
+  const errorConfig = validarConfigFacturacion(configFacturacion);
+  if (errorConfig) {
+    return NextResponse.json({ error: errorConfig }, { status: 503 });
+  }
+
+  const haceDiezMin = new Date(Date.now() - 10 * 60 * 1000).toISOString();
+  await admin
+    .from("facturas_globales")
+    .update({
+      estado: "error",
+      error:
+        "El intento anterior se interrumpió. Puedes reintentar la factura global.",
+    })
+    .eq("entidad_emisora_id", entidad.id)
+    .eq("periodo", info.periodo)
+    .in("estado", ["pendiente", "procesando"])
+    .lt("updated_at", haceDiezMin);
+
+  const { data: globalActiva } = await admin
+    .from("facturas_globales")
+    .select("id, estado")
+    .eq("entidad_emisora_id", entidad.id)
+    .eq("periodo", info.periodo)
+    .in("estado", ESTADOS_ACTIVOS)
+    .maybeSingle();
+
+  if (globalActiva) {
+    const estado = String(
+      (globalActiva as { estado?: string }).estado ?? "",
+    );
+    return NextResponse.json(
+      {
+        error:
+          estado === "emitida"
+            ? "Ya existe una factura global emitida para este periodo."
+            : estado === "revision"
+              ? "La factura global de este periodo requiere revisión manual en FacturemosYa."
+              : "Ya existe una factura global en proceso para este periodo. Espera unos minutos o actualiza su estatus.",
+      },
+      { status: 409 },
+    );
+  }
 
   const { data, error } = await admin
     .from("pedidos")
@@ -191,7 +257,7 @@ export async function POST(request: NextRequest) {
       entidad_emisora_id: entidad.id,
       folio,
       serie,
-      estado: "pendiente",
+      estado: "procesando",
       subtotal: totales.subtotal,
       iva: totales.iva,
       total: totales.total,
@@ -203,6 +269,15 @@ export async function POST(request: NextRequest) {
 
   if (registroErr || !registro) {
     console.error("Error al registrar factura global:", registroErr);
+    if ((registroErr as { code?: string } | null)?.code === "23505") {
+      return NextResponse.json(
+        {
+          error:
+            "Ya existe una factura global en proceso o emitida para este periodo.",
+        },
+        { status: 409 },
+      );
+    }
     return NextResponse.json(
       { error: "No se pudo registrar la factura global" },
       { status: 500 },
@@ -240,10 +315,10 @@ export async function POST(request: NextRequest) {
     console.error("FacturemosYa factura global error:", err);
     const mensaje =
       err instanceof Error ? err.message : "Error de conexión con FacturemosYa";
-    await admin
-      .from("facturas_globales")
-      .update({ estado: "error", error: mensaje })
-      .eq("id", registro.id);
+    await actualizarGlobal(admin, registro.id, {
+      estado: "error",
+      error: mensaje,
+    });
     return NextResponse.json({ error: mensaje }, { status: 502 });
   }
 
@@ -257,35 +332,70 @@ export async function POST(request: NextRequest) {
       respuesta.codigo,
       respuesta.descripcion,
     );
-    await admin
-      .from("facturas_globales")
-      .update({ estado: "error", error: mensaje })
-      .eq("id", registro.id);
+    await actualizarGlobal(admin, registro.id, {
+      estado: "error",
+      error: mensaje,
+    });
     return NextResponse.json({ error: mensaje }, { status: 502 });
   }
 
-  const uuid = extraerUUID(respuesta.timbrefiscal);
-  const { xmlUrl, pdfUrl } = await subirFacturaAStorage(
+  const uuid = extraerUUIDTimbre(respuesta.timbrefiscal);
+  if (!uuid) {
+    const mensaje =
+      "FacturemosYa reportó la factura global como timbrada, pero no devolvió un UUID válido. No reintentes: revisa la factura en FacturemosYa.";
+    console.error("FacturemosYa factura global sin UUID válido:", {
+      codigo: respuesta.codigo,
+      timbrefiscal: respuesta.timbrefiscal,
+    });
+    await actualizarGlobal(admin, registro.id, {
+      estado: "revision",
+      error: mensaje,
+    });
+    return NextResponse.json({ error: mensaje }, { status: 502 });
+  }
+
+  const xmlValido = pareceXmlCfdi(respuesta.descripcion);
+  const advertencias: string[] = [];
+  if (!xmlValido) {
+    advertencias.push("El XML no se recibió en un formato válido.");
+    console.error(
+      "FacturemosYa no devolvió un XML reconocible en la factura global.",
+    );
+  }
+
+  const archivos = await subirFacturaAStorage(
     admin,
     uuid,
-    respuesta.descripcion,
+    xmlValido ? respuesta.descripcion : "",
     respuesta.documentopdf,
     "global-",
   );
 
-  const { error: updateErr } = await admin
-    .from("facturas_globales")
-    .update({
-      uuid,
-      xml_url: xmlUrl,
-      pdf_url: pdfUrl,
-      estado: "emitida",
-      error: null,
-    })
-    .eq("id", registro.id);
+  if (xmlValido && !archivos.xmlPath) {
+    advertencias.push("No se pudo guardar el XML.");
+  }
+  if (respuesta.documentopdf && !archivos.pdfPath) {
+    advertencias.push("No se pudo guardar el PDF.");
+  }
 
-  if (updateErr) {
-    console.error("Error al actualizar factura global:", updateErr);
+  const advertencia = advertencias.length > 0 ? advertencias.join(" ") : null;
+
+  const actualizada = await actualizarGlobal(admin, registro.id, {
+    uuid,
+    xml_url: archivos.xmlPath,
+    pdf_url: archivos.pdfPath,
+    estado: "emitida",
+    error: advertencia,
+  });
+
+  if (!actualizada) {
+    return NextResponse.json(
+      {
+        error:
+          "La factura global fue timbrada, pero no se pudo guardar la información. No reintentes: revisa FacturemosYa.",
+      },
+      { status: 500 },
+    );
   }
 
   const ids = pedidos.map((pedido) => pedido.id);
@@ -299,6 +409,9 @@ export async function POST(request: NextRequest) {
 
   if (pedidosErr) {
     console.error("Error al vincular pedidos a la factura global:", pedidosErr);
+    advertencias.push(
+      "No se pudieron vincular todos los pedidos a la factura global; revisa el historial antes de emitir otro periodo.",
+    );
   }
 
   let emailEnviado = false;
@@ -316,7 +429,7 @@ export async function POST(request: NextRequest) {
           contentType: "application/pdf",
         });
       }
-      if (respuesta.descripcion) {
+      if (xmlValido) {
         adjuntos.push({
           filename: `factura-global-${info.periodo}.xml`,
           content: Buffer.from(respuesta.descripcion).toString("base64"),
@@ -331,8 +444,8 @@ export async function POST(request: NextRequest) {
         uuid,
         total: totales.total,
         pedidosCount,
-        pdfUrl,
-        xmlUrl,
+        pdfUrl: archivos.pdfUrl,
+        xmlUrl: archivos.xmlUrl,
         emisorNombre: entidad.nombre_comercial,
         adjuntos,
       });
@@ -352,12 +465,13 @@ export async function POST(request: NextRequest) {
     success: true,
     id: registro.id,
     uuid,
-    xmlUrl,
-    pdfUrl,
+    xmlUrl: archivos.xmlUrl,
+    pdfUrl: archivos.pdfUrl,
     folio,
     total: totales.total,
     pedidosCount,
     emailEnviado,
     emailError,
+    advertencia: advertencias.length > 0 ? advertencias.join(" ") : advertencia,
   });
 }
