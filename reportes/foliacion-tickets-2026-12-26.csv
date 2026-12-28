@@ -1,0 +1,7 @@
+﻿"Tienda","Marca","Prefijo","Tipo","Pedidos / usados","Primer folio","Último folio","Rango","Faltantes","% saltos","Contador actual","Siguiente folio","Última venta","Alerta"
+"Cuba","Framex","FRX-CUB","Pedido","579","FRX-CUB-00001","FRX-CUB-00986","986","407","41.3%","986","FRX-CUB-00987","2026-12-24","OK"
+"Cuba","Picfoto","PIC-CUB","Pedido","2118","PIC-CUB-00003","PIC-CUB-02290","2288","170","7.4%","2290","PIC-CUB-02291","2026-12-24","OK"
+"Palma","Picfoto","PIC-PAL","Pedido","1688","PIC-PAL-00004","PIC-PAL-01886","1883","195","10.4%","1886","PIC-PAL-01887","2026-12-24","OK"
+"Cuba","Framex","VTA-FRX-CUB","Venta agrupada","16","VTA-FRX-CUB-00001","VTA-FRX-CUB-00016","16","0","0.0%","16","VTA-FRX-CUB-00017","2026-12-24","OK"
+"Cuba","Picfoto","VTA-PIC-CUB","Venta agrupada","151","VTA-PIC-CUB-00001","VTA-PIC-CUB-00151","151","0","0.0%","151","VTA-PIC-CUB-00152","2026-12-24","OK"
+"Palma","Picfoto","VTA-PIC-PAL","Venta agrupada","369","VTA-PIC-PAL-00001","VTA-PIC-PAL-00370","370","1","0.3%","370","VTA-PIC-PAL-00371","2026-12-24","OK"

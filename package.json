@@ -17,6 +17,8 @@
     "verificar:reportes": "tsx scripts/verificar-reportes.ts",
     "verificar:caja": "tsx scripts/verificar-caja.ts",
     "verificar:folios": "tsx scripts/verificar-folios.ts",
+    "exportar:folios": "tsx scripts/exportar-folios-csv.ts",
+    "exportar:folios-detalle": "tsx scripts/exportar-folios-detalle.ts",
     "verificar:pagos": "tsx scripts/verificar-pagos.ts",
     "validar:gastos-sucursal": "tsx scripts/validar-gastos-sucursal.ts",
     "conciliar:caja": "tsx scripts/conciliar-caja.ts",
