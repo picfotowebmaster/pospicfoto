@@ -24,6 +24,7 @@ export default async function CajaPage() {
 
   const rol = (profile?.rol as string | null) ?? "mostrador";
   const sucursalId = (profile?.sucursal_id as string | null) ?? null;
+  const marcaId = (profile?.marca_id as string | null) ?? null;
   const puedeVerTodo = puedeVerReportesCompletos(rol);
   const puedeOperar = puedeVerTodo || rol === "mostrador";
 
@@ -54,6 +55,23 @@ export default async function CajaPage() {
     redirect(rutaInicioPorRol(rol));
   }
 
+  let marcas: { id: string; nombre: string }[] = [];
+
+  if (!puedeVerTodo && marcaId) {
+    const { data } = await supabase
+      .from("marcas")
+      .select("id, nombre")
+      .eq("id", marcaId)
+      .maybeSingle();
+    if (data) marcas = [data as { id: string; nombre: string }];
+  } else {
+    const { data } = await supabase
+      .from("marcas")
+      .select("id, nombre")
+      .order("nombre", { ascending: true });
+    marcas = (data ?? []) as { id: string; nombre: string }[];
+  }
+
   return (
     <CajaClient
       rol={rol}
@@ -62,6 +80,9 @@ export default async function CajaPage() {
       sucursalFijaId={puedeVerTodo ? null : sucursalId}
       sucursalInicialId={sucursalId}
       sucursales={sucursales}
+      marcaFijaId={puedeVerTodo ? null : marcaId}
+      marcaInicialId={marcaId ?? marcas[0]?.id ?? null}
+      marcas={marcas}
     />
   );
 }

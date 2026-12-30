@@ -86,7 +86,7 @@ const pedidos = [...(pedidosBase ?? []), ...pedidosExtra];
 const { data: gastosRaw, error: errorGastos } = await supabase
   .from("gastos_caja")
   .select(
-    "id, sucursal_id, concepto, categoria, monto, fecha, tipo, registrado_por, created_at, anulado",
+    "id, sucursal_id, marca_id, concepto, categoria, monto, fecha, tipo, registrado_por, created_at, anulado",
   )
   .gte("fecha", desde)
   .lte("fecha", hasta);
@@ -109,6 +109,7 @@ const gastos: GastoCaja[] = (gastosRaw ?? [])
   .map((g) => ({
     id: g.id as string,
     sucursal_id: g.sucursal_id as string,
+    marca_id: (g.marca_id as string | null) ?? null,
     concepto: g.concepto as string,
     categoria: (g.categoria as string | null) ?? null,
     monto: Number(g.monto ?? 0),

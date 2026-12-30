@@ -9,6 +9,7 @@ function gasto(overrides: Partial<GastoCaja> = {}): GastoCaja {
   return {
     id: "g1",
     sucursal_id: "suc-1",
+    marca_id: "mar-1",
     concepto: "Compra de tinta",
     categoria: "Insumos",
     monto: 30,
@@ -34,6 +35,11 @@ function renderPanel(
     puedeAnular: false,
     sucursalFijaId: "suc-1" as string | null,
     sucursales: [],
+    marcaFijaId: "mar-1" as string | null,
+    marcas: [
+      { id: "mar-1", nombre: "Picfoto", codigo: "PIC" },
+      { id: "mar-2", nombre: "Framex", codigo: "FRX" },
+    ],
     onCrear: vi.fn().mockResolvedValue(undefined),
     onAnular: vi.fn().mockResolvedValue(undefined),
     ...overrides,
@@ -57,6 +63,7 @@ describe("GastosCajaPanel", () => {
     expect(onCrear).toHaveBeenCalledWith(
       expect.objectContaining({
         sucursal_id: "suc-1",
+        marca_id: "mar-1",
         concepto: "Compra de tinta",
         categoria: null,
         monto: 30,
@@ -67,6 +74,7 @@ describe("GastosCajaPanel", () => {
   it("muestra sucursal y subtotales cuando no hay sucursal fija", () => {
     renderPanel({
       sucursalFijaId: null,
+      marcaFijaId: "mar-1",
       sucursales: [
         { id: "suc-1", nombre: "Palma", codigo: "PAL" },
         { id: "suc-2", nombre: "Cuba", codigo: "CUB" },
@@ -93,6 +101,25 @@ describe("GastosCajaPanel", () => {
     expect(screen.getByText("Subtotal Cuba")).toBeInTheDocument();
     expect(screen.getAllByText("$10.00").length).toBeGreaterThan(0);
     expect(screen.getAllByText("$30.00").length).toBeGreaterThan(0);
+  });
+
+  it("separa los gastos por tienda/marca", () => {
+    renderPanel({
+      sucursalFijaId: "suc-1",
+      marcaFijaId: null,
+      sucursales: [{ id: "suc-1", nombre: "Cuba", codigo: "CUB" }],
+      gastos: [
+        gasto({ id: "g1", marca_id: "mar-1", concepto: "Gasto Pic" }),
+        gasto({ id: "g2", marca_id: "mar-2", concepto: "Gasto Framex" }),
+      ],
+      totalGastos: 60,
+    });
+
+    expect(screen.getByText("Tienda / Marca")).toBeInTheDocument();
+    expect(screen.getByText("Subtotal Picfoto")).toBeInTheDocument();
+    expect(screen.getByText("Subtotal Framex")).toBeInTheDocument();
+    expect(screen.getAllByText("Picfoto").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("Framex").length).toBeGreaterThan(0);
   });
 
   it("muestra el error de la anulación dentro del modal", async () => {

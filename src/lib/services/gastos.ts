@@ -3,12 +3,14 @@ import type { GastoCaja, TipoMovimientoCaja } from "../supabase/types";
 import type { RangoReporte } from "../utils/reportesContables";
 
 const CAMPOS =
-  "id, sucursal_id, concepto, categoria, monto, fecha, tipo, registrado_por, created_at, anulado, anulado_por, anulado_en, registrado:profiles!gastos_caja_registrado_por_fkey(nombre)";
+  "id, sucursal_id, marca_id, concepto, categoria, monto, fecha, tipo, registrado_por, created_at, anulado, anulado_por, anulado_en, registrado:profiles!gastos_caja_registrado_por_fkey(nombre)";
 
 const CAMPOS_LEGACY =
   "id, sucursal_id, concepto, categoria, monto, fecha, registrado_por, created_at, anulado, anulado_por, anulado_en, registrado:profiles!gastos_caja_registrado_por_fkey(nombre)";
 
-interface GastoCajaRow extends Omit<GastoCaja, "registrado_por_nombre"> {
+interface GastoCajaRow
+  extends Omit<GastoCaja, "registrado_por_nombre" | "marca_id"> {
+  marca_id?: string | null;
   registrado?: { nombre: string | null } | { nombre: string | null }[] | null;
 }
 
@@ -19,6 +21,7 @@ function normalizar(row: GastoCajaRow): GastoCaja {
 
   return {
     ...row,
+    marca_id: row.marca_id ?? null,
     monto: Number(row.monto),
     tipo: row.tipo ?? "gasto",
     registrado_por_nombre: registrado?.nombre ?? null,
@@ -39,6 +42,7 @@ async function consultarGastos(
   rango: RangoReporte,
   sucursalId?: string | null,
   tipos?: TipoMovimientoCaja[],
+  marcaId?: string | null,
 ): Promise<GastoCaja[]> {
   let consulta = supabase
     .from("gastos_caja")
@@ -50,6 +54,10 @@ async function consultarGastos(
     consulta = consulta.eq("sucursal_id", sucursalId);
   }
 
+  if (marcaId) {
+    consulta = consulta.eq("marca_id", marcaId);
+  }
+
   if (tipos && tipos.length > 0) {
     consulta = consulta.in("tipo", tipos);
   }
@@ -58,7 +66,7 @@ async function consultarGastos(
 
   if (error) {
     if (esErrorColumnaTipo(error)) {
-      return consultarGastos(CAMPOS_LEGACY, rango, sucursalId);
+      return consultarGastos(CAMPOS_LEGACY, rango, sucursalId, tipos, marcaId);
     }
     throw error;
   }
@@ -70,8 +78,9 @@ export async function listarGastosCaja(
   rango: RangoReporte,
   sucursalId?: string | null,
   tipos?: TipoMovimientoCaja[],
+  marcaId?: string | null,
 ): Promise<GastoCaja[]> {
-  return consultarGastos(CAMPOS, rango, sucursalId, tipos);
+  return consultarGastos(CAMPOS, rango, sucursalId, tipos, marcaId);
 }
 
 export async function listarMovimientosCaja(
@@ -101,6 +110,7 @@ export async function listarMovimientosCaja(
 
 export interface NuevoGastoCaja {
   sucursal_id: string;
+  marca_id: string;
   concepto: string;
   categoria: string | null;
   monto: number;
@@ -109,8 +119,13 @@ export interface NuevoGastoCaja {
 }
 
 export async function crearGastoCaja(gasto: NuevoGastoCaja): Promise<void> {
+  if (!gasto.marca_id?.trim()) {
+    throw new Error("La tienda/marca es requerida para el gasto.");
+  }
+
   const base = {
     sucursal_id: gasto.sucursal_id,
+    marca_id: gasto.marca_id,
     concepto: gasto.concepto.trim(),
     categoria: gasto.categoria,
     monto: gasto.monto,

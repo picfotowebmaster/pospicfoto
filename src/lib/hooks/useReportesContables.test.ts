@@ -112,6 +112,7 @@ describe("useReportesContables por sucursal", () => {
       {
         id: "g1",
         sucursal_id: "suc-1",
+        marca_id: "mar-1",
         concepto: "Gasto de Palma",
         categoria: null,
         monto: 10,
@@ -152,6 +153,7 @@ describe("useReportesContables por sucursal", () => {
       expect.objectContaining({ desde: expect.any(String) }),
       "suc-1",
       ["gasto"],
+      "mar-1",
     );
 
     await waitFor(() => {

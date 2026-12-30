@@ -56,6 +56,7 @@ export function filasResumenContable(
   resumenEfectivo: ResumenEfectivoSucursal[] = [],
   incluirEfectivo = true,
   nombresSucursales?: Map<string, string>,
+  nombresMarcas?: Map<string, string>,
 ): CeldaCSV[][] {
   const encabezado: CeldaCSV[] = [
     "Fecha",
@@ -319,15 +320,16 @@ export function filasResumenContable(
       ? [
           [],
           ["Gastos de caja del periodo"],
-          ["Fecha", "Concepto", "Categoría", "Monto", "Registrado por"],
+          ["Fecha", "Marca", "Concepto", "Categoría", "Monto", "Registrado por"],
           ...gastosActivos.map((gasto) => [
             gasto.fecha,
+            nombresMarcas?.get(gasto.marca_id ?? "") ?? "Sin marca",
             gasto.concepto,
             gasto.categoria ?? "",
             dinero(gasto.monto),
             gasto.registrado_por_nombre ?? "",
           ]),
-          ["Totales", "", "", dinero(totalGastos), ""],
+          ["Totales", "", "", "", dinero(totalGastos), ""],
         ]
       : []),
   ];
@@ -337,6 +339,7 @@ export function filasGastosCaja(
   gastos: GastoCaja[],
   meta: MetaReporteContable,
   nombresSucursales?: Map<string, string>,
+  nombresMarcas?: Map<string, string>,
 ): CeldaCSV[][] {
   const totalGastos = gastos
     .filter((gasto) => !gasto.anulado)
@@ -344,20 +347,23 @@ export function filasGastosCaja(
 
   const grupos = new Map<string, GastoCaja[]>();
   for (const gasto of gastos) {
-    const clave = gasto.sucursal_id ?? "sin_sucursal";
+    const clave = `${gasto.sucursal_id ?? "sin_sucursal"}::${gasto.marca_id ?? "sin_marca"}`;
     const filas = grupos.get(clave) ?? [];
     filas.push(gasto);
     grupos.set(clave, filas);
   }
 
   const detalle: CeldaCSV[][] = [];
-  for (const [sucursalId, filas] of grupos) {
+  for (const filas of grupos.values()) {
     const sucursalNombre =
-      nombresSucursales?.get(sucursalId) ?? "Sin sucursal";
+      nombresSucursales?.get(filas[0]?.sucursal_id ?? "") ?? "Sin sucursal";
+    const marcaNombre =
+      nombresMarcas?.get(filas[0]?.marca_id ?? "") ?? "Sin marca";
     for (const gasto of filas) {
       detalle.push([
         gasto.fecha,
         sucursalNombre,
+        marcaNombre,
         gasto.concepto,
         gasto.categoria ?? "",
         dinero(gasto.monto),
@@ -371,6 +377,7 @@ export function filasGastosCaja(
     detalle.push([
       "Subtotal",
       sucursalNombre,
+      marcaNombre,
       "",
       "",
       dinero(subtotal),
@@ -385,6 +392,7 @@ export function filasGastosCaja(
     [
       "Fecha",
       "Sucursal",
+      "Marca",
       "Concepto",
       "Categoría",
       "Monto",
@@ -392,7 +400,7 @@ export function filasGastosCaja(
       "Registrado por",
     ],
     ...detalle,
-    ["Totales", "", "", "", dinero(totalGastos), "", ""],
+    ["Totales", "", "", "", "", dinero(totalGastos), "", ""],
   ];
 }
 

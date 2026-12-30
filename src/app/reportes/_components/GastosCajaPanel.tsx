@@ -8,7 +8,7 @@ import { useMediaQuery } from "@/lib/hooks/useMediaQuery";
 import { CATEGORIAS_GASTO } from "@/lib/utils/constantes";
 import { fechaNegocio } from "@/lib/utils/fechas";
 import type { NuevoGastoCaja } from "@/lib/services/gastos";
-import type { GastoCaja, Sucursal } from "@/lib/supabase/types";
+import type { GastoCaja, Marca, Sucursal } from "@/lib/supabase/types";
 
 interface RangoFechas {
   desde: string;
@@ -24,6 +24,8 @@ interface GastosCajaPanelProps {
   puedeAnular: boolean;
   sucursalFijaId: string | null;
   sucursales: Sucursal[];
+  marcaFijaId: string | null;
+  marcas: Marca[];
   rango?: RangoFechas;
   onReintentar?: () => void;
   onCrear: (gasto: NuevoGastoCaja) => Promise<void>;
@@ -34,6 +36,14 @@ interface ErroresCampo {
   concepto?: string;
   monto?: string;
   sucursal?: string;
+  marca?: string;
+}
+
+interface GrupoGastos {
+  key: string;
+  sucursalId: string;
+  marcaId: string | null;
+  filas: GastoCaja[];
 }
 
 const formatoMoneda = new Intl.NumberFormat("es-MX", {
@@ -58,6 +68,8 @@ export function GastosCajaPanel({
   puedeAnular,
   sucursalFijaId,
   sucursales,
+  marcaFijaId,
+  marcas,
   rango,
   onReintentar,
   onCrear,
@@ -70,6 +82,7 @@ export function GastosCajaPanel({
   const [categoria, setCategoria] = useState("");
   const [montoTexto, setMontoTexto] = useState("");
   const [sucursalId, setSucursalId] = useState(sucursalFijaId ?? "");
+  const [marcaId, setMarcaId] = useState(marcaFijaId ?? "");
   const [guardando, setGuardando] = useState(false);
   const [errorForm, setErrorForm] = useState<string | null>(null);
   const [erroresCampo, setErroresCampo] = useState<ErroresCampo>({});
@@ -81,6 +94,7 @@ export function GastosCajaPanel({
   const conceptoRef = useRef<HTMLInputElement>(null);
 
   const sucursalEfectiva = sucursalFijaId ?? sucursalId;
+  const marcaEfectiva = marcaFijaId ?? marcaId;
   const monto = Number(montoTexto);
   const fueraDeRango = rango
     ? fecha < rango.desde || fecha > rango.hasta
@@ -90,22 +104,49 @@ export function GastosCajaPanel({
     ? gastos
     : gastos.filter((gasto) => !gasto.anulado);
   const mostrarSucursal = !sucursalFijaId;
+  const mostrarMarca = !marcaFijaId;
+  const agrupar = mostrarSucursal || mostrarMarca;
+  const columnasTexto =
+    4 + (mostrarSucursal ? 1 : 0) + (mostrarMarca ? 1 : 0);
   const etiquetaTotal = mostrarAnulados ? "Total activo" : "Total";
 
   const nombresSucursales = useMemo(
     () => new Map(sucursales.map((sucursal) => [sucursal.id, sucursal.nombre])),
     [sucursales],
   );
+  const nombresMarcas = useMemo(
+    () => new Map(marcas.map((marca) => [marca.id, marca.nombre])),
+    [marcas],
+  );
 
   const gruposPorSucursal = useMemo(() => {
-    const grupos = new Map<string, GastoCaja[]>();
+    const grupos = new Map<string, GrupoGastos>();
     for (const gasto of visibles) {
-      const filas = grupos.get(gasto.sucursal_id) ?? [];
-      filas.push(gasto);
-      grupos.set(gasto.sucursal_id, filas);
+      const marcaGasto = gasto.marca_id ?? null;
+      const key = `${gasto.sucursal_id}::${marcaGasto ?? "sin_marca"}`;
+      const existente = grupos.get(key) ?? {
+        key,
+        sucursalId: gasto.sucursal_id,
+        marcaId: marcaGasto,
+        filas: [],
+      };
+      existente.filas.push(gasto);
+      grupos.set(key, existente);
     }
     return grupos;
   }, [visibles]);
+
+  function etiquetaGrupo(grupo: GrupoGastos): string {
+    const sucursalNombre =
+      nombresSucursales.get(grupo.sucursalId) ?? "Sin sucursal";
+    const marcaNombre = nombresMarcas.get(grupo.marcaId ?? "") ?? "Sin marca";
+    if (mostrarSucursal && mostrarMarca) {
+      return `${sucursalNombre} · ${marcaNombre}`;
+    }
+    if (mostrarSucursal) return sucursalNombre;
+    if (mostrarMarca) return marcaNombre;
+    return "";
+  }
 
   useEffect(() => {
     if (abierto) conceptoRef.current?.focus();
@@ -117,6 +158,7 @@ export function GastosCajaPanel({
     setCategoria("");
     setMontoTexto("");
     if (!sucursalFijaId) setSucursalId("");
+    if (!marcaFijaId) setMarcaId("");
     setErrorForm(null);
     setErroresCampo({});
   }
@@ -153,6 +195,9 @@ export function GastosCajaPanel({
     if (!sucursalEfectiva) {
       nuevosErrores.sucursal = "Selecciona la sucursal del gasto.";
     }
+    if (!marcaEfectiva) {
+      nuevosErrores.marca = "Selecciona la tienda/marca del gasto.";
+    }
     setErroresCampo(nuevosErrores);
 
     if (nuevosErrores.concepto) {
@@ -167,11 +212,16 @@ export function GastosCajaPanel({
       document.getElementById("gasto-sucursal")?.focus();
       return;
     }
+    if (nuevosErrores.marca) {
+      document.getElementById("gasto-marca")?.focus();
+      return;
+    }
 
     setGuardando(true);
     try {
       await onCrear({
         sucursal_id: sucursalEfectiva,
+        marca_id: marcaEfectiva,
         concepto: concepto.trim(),
         categoria: categoria || null,
         monto,
@@ -240,6 +290,11 @@ export function GastosCajaPanel({
               {nombresSucursales.get(gasto.sucursal_id) ?? "Sin sucursal"}
             </span>
           )}
+          {mostrarMarca && (
+            <span>
+              {nombresMarcas.get(gasto.marca_id ?? "") ?? "Sin marca"}
+            </span>
+          )}
           {gasto.categoria && <span>{gasto.categoria}</span>}
           {gasto.registrado_por_nombre && (
             <span>{gasto.registrado_por_nombre}</span>
@@ -279,6 +334,11 @@ export function GastosCajaPanel({
         {mostrarSucursal && (
           <td className="px-3 py-2 text-gray-600 dark:text-gray-400 whitespace-nowrap">
             {nombresSucursales.get(gasto.sucursal_id) ?? "Sin sucursal"}
+          </td>
+        )}
+        {mostrarMarca && (
+          <td className="px-3 py-2 text-gray-600 dark:text-gray-400 whitespace-nowrap">
+            {nombresMarcas.get(gasto.marca_id ?? "") ?? "Sin marca"}
           </td>
         )}
         <td className="px-3 py-2 text-gray-700 dark:text-gray-300">
@@ -505,39 +565,79 @@ export function GastosCajaPanel({
             </div>
           </div>
 
-          {!sucursalFijaId && (
-            <div className="max-w-xs">
-              <label
-                htmlFor="gasto-sucursal"
-                className="block text-xs font-medium text-gray-500 dark:text-gray-400 mb-1"
-              >
-                Sucursal *
-              </label>
-              <select
-                id="gasto-sucursal"
-                value={sucursalId}
-                onChange={(e) => setSucursalId(e.target.value)}
-                aria-invalid={Boolean(erroresCampo.sucursal)}
-                aria-describedby={
-                  erroresCampo.sucursal ? "gasto-sucursal-error" : undefined
-                }
-                className="w-full border border-gray-300 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-100 rounded-lg px-2.5 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
-              >
-                <option value="">Selecciona una sucursal</option>
-                {sucursales.map((sucursal) => (
-                  <option key={sucursal.id} value={sucursal.id}>
-                    {sucursal.nombre}
-                  </option>
-                ))}
-              </select>
-              {erroresCampo.sucursal && (
-                <p
-                  id="gasto-sucursal-error"
-                  role="alert"
-                  className="text-[11px] text-red-600 dark:text-red-400 mt-1"
-                >
-                  {erroresCampo.sucursal}
-                </p>
+          {(!sucursalFijaId || !marcaFijaId) && (
+            <div className="flex flex-wrap gap-3">
+              {!sucursalFijaId && (
+                <div className="max-w-xs w-full sm:w-auto">
+                  <label
+                    htmlFor="gasto-sucursal"
+                    className="block text-xs font-medium text-gray-500 dark:text-gray-400 mb-1"
+                  >
+                    Sucursal *
+                  </label>
+                  <select
+                    id="gasto-sucursal"
+                    value={sucursalId}
+                    onChange={(e) => setSucursalId(e.target.value)}
+                    aria-invalid={Boolean(erroresCampo.sucursal)}
+                    aria-describedby={
+                      erroresCampo.sucursal ? "gasto-sucursal-error" : undefined
+                    }
+                    className="w-full border border-gray-300 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-100 rounded-lg px-2.5 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+                  >
+                    <option value="">Selecciona una sucursal</option>
+                    {sucursales.map((sucursal) => (
+                      <option key={sucursal.id} value={sucursal.id}>
+                        {sucursal.nombre}
+                      </option>
+                    ))}
+                  </select>
+                  {erroresCampo.sucursal && (
+                    <p
+                      id="gasto-sucursal-error"
+                      role="alert"
+                      className="text-[11px] text-red-600 dark:text-red-400 mt-1"
+                    >
+                      {erroresCampo.sucursal}
+                    </p>
+                  )}
+                </div>
+              )}
+              {!marcaFijaId && (
+                <div className="max-w-xs w-full sm:w-auto">
+                  <label
+                    htmlFor="gasto-marca"
+                    className="block text-xs font-medium text-gray-500 dark:text-gray-400 mb-1"
+                  >
+                    Tienda / Marca *
+                  </label>
+                  <select
+                    id="gasto-marca"
+                    value={marcaId}
+                    onChange={(e) => setMarcaId(e.target.value)}
+                    aria-invalid={Boolean(erroresCampo.marca)}
+                    aria-describedby={
+                      erroresCampo.marca ? "gasto-marca-error" : undefined
+                    }
+                    className="w-full border border-gray-300 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-100 rounded-lg px-2.5 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+                  >
+                    <option value="">Selecciona una tienda</option>
+                    {marcas.map((marca) => (
+                      <option key={marca.id} value={marca.id}>
+                        {marca.nombre}
+                      </option>
+                    ))}
+                  </select>
+                  {erroresCampo.marca && (
+                    <p
+                      id="gasto-marca-error"
+                      role="alert"
+                      className="text-[11px] text-red-600 dark:text-red-400 mt-1"
+                    >
+                      {erroresCampo.marca}
+                    </p>
+                  )}
+                </div>
               )}
             </div>
           )}
@@ -613,25 +713,23 @@ export function GastosCajaPanel({
         </div>
       ) : esMovil ? (
         <div className="space-y-3">
-          {mostrarSucursal
-            ? [...gruposPorSucursal.entries()].map(([sucursalId, filas]) => {
-                const sucursalNombre =
-                  nombresSucursales.get(sucursalId) ?? "Sin sucursal";
-                const subtotal = filas
+          {agrupar
+            ? [...gruposPorSucursal.values()].map((grupo) => {
+                const etiqueta = etiquetaGrupo(grupo);
+                const subtotal = grupo.filas
                   .filter((gasto) => !gasto.anulado)
                   .reduce(
                     (suma, gasto) => suma + Number(gasto.monto ?? 0),
                     0,
                   );
                 return (
-                  <div key={sucursalId} className="space-y-2">
+                  <div key={grupo.key} className="space-y-2">
                     <p className="text-xs font-semibold text-gray-600 dark:text-gray-300">
-                      {sucursalNombre}
+                      {etiqueta}
                     </p>
-                    {filas.map(renderTarjetaMovil)}
+                    {grupo.filas.map(renderTarjetaMovil)}
                     <p className="text-xs font-semibold text-gray-600 dark:text-gray-300 text-right">
-                      Subtotal {sucursalNombre}:{" "}
-                      {formatoMoneda.format(subtotal)}
+                      Subtotal {etiqueta}: {formatoMoneda.format(subtotal)}
                     </p>
                   </div>
                 );
@@ -662,6 +760,11 @@ export function GastosCajaPanel({
                     Sucursal
                   </th>
                 )}
+                {mostrarMarca && (
+                  <th scope="col" className="px-3 py-2 font-medium">
+                    Tienda / Marca
+                  </th>
+                )}
                 <th scope="col" className="px-3 py-2 font-medium">
                   Concepto
                 </th>
@@ -682,42 +785,39 @@ export function GastosCajaPanel({
               </tr>
             </thead>
             <tbody className="divide-y divide-gray-100 dark:divide-gray-800">
-              {mostrarSucursal
-                ? [...gruposPorSucursal.entries()].flatMap(
-                    ([sucursalId, filas]) => {
-                      const sucursalNombre =
-                        nombresSucursales.get(sucursalId) ?? "Sin sucursal";
-                      const subtotal = filas
-                        .filter((gasto) => !gasto.anulado)
-                        .reduce(
-                          (suma, gasto) => suma + Number(gasto.monto ?? 0),
-                          0,
-                        );
-                      return [
-                        ...filas.map(renderFila),
-                        <tr
-                          key={`subtotal-${sucursalId}`}
-                          className="bg-gray-50 dark:bg-gray-800/60 text-xs font-semibold"
+              {agrupar
+                ? [...gruposPorSucursal.values()].flatMap((grupo) => {
+                    const etiqueta = etiquetaGrupo(grupo);
+                    const subtotal = grupo.filas
+                      .filter((gasto) => !gasto.anulado)
+                      .reduce(
+                        (suma, gasto) => suma + Number(gasto.monto ?? 0),
+                        0,
+                      );
+                    return [
+                      ...grupo.filas.map(renderFila),
+                      <tr
+                        key={`subtotal-${grupo.key}`}
+                        className="bg-gray-50 dark:bg-gray-800/60 text-xs font-semibold"
+                      >
+                        <td
+                          className="px-3 py-1.5 text-gray-600 dark:text-gray-300"
+                          colSpan={columnasTexto}
                         >
-                          <td
-                            className="px-3 py-1.5 text-gray-600 dark:text-gray-300"
-                            colSpan={5}
-                          >
-                            Subtotal {sucursalNombre}
-                          </td>
-                          <td className="px-3 py-1.5 text-right text-gray-800 dark:text-gray-200 whitespace-nowrap">
-                            {formatoMoneda.format(subtotal)}
-                          </td>
-                          {puedeAnular && <td className="px-3 py-1.5" />}
-                        </tr>,
-                      ];
-                    },
-                  )
+                          Subtotal {etiqueta}
+                        </td>
+                        <td className="px-3 py-1.5 text-right text-gray-800 dark:text-gray-200 whitespace-nowrap">
+                          {formatoMoneda.format(subtotal)}
+                        </td>
+                        {puedeAnular && <td className="px-3 py-1.5" />}
+                      </tr>,
+                    ];
+                  })
                 : visibles.map(renderFila)}
               <tr className="bg-gray-50 dark:bg-gray-800 font-semibold">
                 <td
                   className="px-3 py-2 text-gray-700 dark:text-gray-300"
-                  colSpan={mostrarSucursal ? 5 : 4}
+                  colSpan={columnasTexto}
                 >
                   {etiquetaTotal}
                 </td>

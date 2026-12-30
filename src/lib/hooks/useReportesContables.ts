@@ -226,6 +226,7 @@ export function useReportesContables(
       { desde: rango.desde, hasta: rango.hasta },
       sucursalEfectiva ?? undefined,
       ["gasto"],
+      marcaEfectiva ?? undefined,
     )
       .then((dataGastos) => {
         if (ignore) return;
@@ -252,6 +253,7 @@ export function useReportesContables(
     rango.hasta,
     rangoValido,
     sucursalEfectiva,
+    marcaEfectiva,
     sinAlcance,
     gastosTrigger,
   ]);

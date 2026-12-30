@@ -68,6 +68,8 @@ describe("CajaClient", () => {
         puedeAnular={false}
         sucursalFijaId="s1"
         sucursales={[{ id: "s1", nombre: "Cuba" }]}
+        marcaFijaId="mar-1"
+        marcas={[{ id: "mar-1", nombre: "Framex" }]}
       />,
     );
 
@@ -132,6 +134,12 @@ describe("CajaClient", () => {
         sucursales={[
           { id: "s1", nombre: "Cuba" },
           { id: "s2", nombre: "Palma" },
+        ]}
+        marcaFijaId={null}
+        marcaInicialId="mar-1"
+        marcas={[
+          { id: "mar-1", nombre: "Framex" },
+          { id: "mar-2", nombre: "Picfoto" },
         ]}
       />,
     );

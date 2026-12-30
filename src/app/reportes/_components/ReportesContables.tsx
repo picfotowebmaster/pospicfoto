@@ -178,7 +178,7 @@ export function ReportesContables({
   const metodoAplicaEfectivo =
     metodoPago === "" || metodoPago === "Efectivo";
   const filtrosEfectivoActivos =
-    puedeVerTodo && (Boolean(marcaEfectiva) || Boolean(vendedorId));
+    Boolean(marcaEfectiva) || Boolean(vendedorId);
   const mostrarEfectivoEnCaja =
     metodoAplicaEfectivo && !filtrosEfectivoActivos;
 
@@ -213,6 +213,10 @@ export function ReportesContables({
   const nombresSucursalesPorId = useMemo(
     () => new Map(sucursales.map((sucursal) => [sucursal.id, sucursal.nombre])),
     [sucursales],
+  );
+  const nombresMarcasPorId = useMemo(
+    () => new Map(marcas.map((marca) => [marca.id, marca.nombre])),
+    [marcas],
   );
 
   const desgloseEfectivo = useMemo(
@@ -323,6 +327,7 @@ export function ReportesContables({
         resumenEfectivo,
         mostrarEfectivoEnCaja,
         nombresSucursalesPorId,
+        nombresMarcasPorId,
       ),
     );
   }
@@ -331,7 +336,12 @@ export function ReportesContables({
     if (bloqueaExportacion || gastos.length === 0) return;
     descargarCSV(
       `corte-gastos-${sufijoSucursal}-${sufijoMarca}-${rango.desde}-${rango.hasta}.csv`,
-      filasGastosCaja(gastos, meta, nombresSucursalesPorId),
+      filasGastosCaja(
+        gastos,
+        meta,
+        nombresSucursalesPorId,
+        nombresMarcasPorId,
+      ),
     );
   }
 
@@ -685,7 +695,10 @@ export function ReportesContables({
                   {metodoAplicaEfectivo && filtrosEfectivoActivos && (
                     <div className="bg-gray-50 dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-xl p-3 text-xs text-gray-600 dark:text-gray-400">
                       El efectivo es por sucursal y no se filtra por marca ni
-                      vendedor. Quita esos filtros o consulta{" "}
+                      vendedor.{" "}
+                      {puedeVerTodo
+                        ? "Quita esos filtros o consulta"
+                        : "Consulta"}{" "}
                       <Link
                         href="/caja"
                         className="text-blue-600 dark:text-blue-400 hover:underline"
@@ -968,6 +981,8 @@ export function ReportesContables({
                     puedeAnular={puedeAnularGasto}
                     sucursalFijaId={sucursalEfectiva}
                     sucursales={sucursales}
+                    marcaFijaId={marcaEfectiva}
+                    marcas={marcas}
                     rango={rango}
                     onReintentar={recargar}
                     onCrear={crearGasto}

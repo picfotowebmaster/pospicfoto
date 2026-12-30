@@ -34,6 +34,9 @@ interface CajaClientProps {
   sucursalFijaId: string | null;
   sucursalInicialId?: string | null;
   sucursales: { id: string; nombre: string }[];
+  marcaFijaId: string | null;
+  marcaInicialId?: string | null;
+  marcas: { id: string; nombre: string }[];
 }
 
 const formatoMoneda = new Intl.NumberFormat("es-MX", {
@@ -86,11 +89,18 @@ export function CajaClient({
   sucursalFijaId,
   sucursalInicialId,
   sucursales,
+  marcaFijaId,
+  marcaInicialId,
+  marcas,
 }: CajaClientProps) {
   const { signOut } = useAuth();
   const [sucursalId, setSucursalId] = useState(
     sucursalFijaId ?? sucursalInicialId ?? sucursales[0]?.id ?? "",
   );
+  const [marcaId, setMarcaId] = useState(
+    marcaFijaId ?? marcaInicialId ?? marcas[0]?.id ?? "",
+  );
+  const marcaEfectiva = marcaFijaId ?? marcaId;
   const [fecha, setFecha] = useState(fechaNegocio());
   const [corte, setCorte] = useState<CorteCaja | null>(null);
   const [movimientos, setMovimientos] = useState<GastoCaja[]>([]);
@@ -157,6 +167,10 @@ export function CajaClient({
       sucursales.find((sucursal) => sucursal.id === sucursalId)?.nombre ??
       "Sin sucursal",
     [sucursales, sucursalId],
+  );
+  const nombresMarcas = useMemo(
+    () => new Map(marcas.map((marca) => [marca.id, marca.nombre])),
+    [marcas],
   );
 
   function cambiarSucursal(valor: string) {
@@ -233,10 +247,16 @@ export function CajaClient({
       return;
     }
 
+    if (!marcaEfectiva) {
+      setErrorAccion("Selecciona la tienda/marca del movimiento.");
+      return;
+    }
+
     setGuardando(true);
     try {
       await crearGastoCaja({
         sucursal_id: sucursalId,
+        marca_id: marcaEfectiva,
         concepto: movConcepto.trim(),
         categoria: movTipo === "gasto" ? movCategoria || null : null,
         monto,
@@ -781,6 +801,29 @@ export function CajaClient({
                     />
                   </div>
                 </div>
+                {!marcaFijaId && (
+                  <div className="max-w-xs">
+                    <label
+                      htmlFor="mov-marca"
+                      className="block text-xs font-medium text-gray-500 dark:text-gray-400 mb-1"
+                    >
+                      Tienda / Marca *
+                    </label>
+                    <select
+                      id="mov-marca"
+                      value={marcaId}
+                      onChange={(e) => setMarcaId(e.target.value)}
+                      className="w-full border border-gray-300 dark:border-gray-700 dark:bg-gray-900 dark:text-gray-100 rounded-lg px-2.5 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+                    >
+                      <option value="">Selecciona una tienda</option>
+                      {marcas.map((marca) => (
+                        <option key={marca.id} value={marca.id}>
+                          {marca.nombre}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                )}
                 <div className="flex justify-end">
                   <Button size="sm" type="submit" disabled={guardando}>
                     {guardando ? "Guardando..." : "Guardar movimiento"}
@@ -800,6 +843,9 @@ export function CajaClient({
                     <tr className="text-left text-xs uppercase text-gray-500 dark:text-gray-400">
                       <th scope="col" className="px-3 py-2 font-medium">
                         Tipo
+                      </th>
+                      <th scope="col" className="px-3 py-2 font-medium">
+                        Tienda / Marca
                       </th>
                       <th scope="col" className="px-3 py-2 font-medium">
                         Concepto
@@ -836,6 +882,10 @@ export function CajaClient({
                               Anulado
                             </span>
                           )}
+                        </td>
+                        <td className="px-3 py-2 text-gray-600 dark:text-gray-400">
+                          {nombresMarcas.get(movimiento.marca_id ?? "") ??
+                            "Sin marca"}
                         </td>
                         <td className="px-3 py-2 text-gray-700 dark:text-gray-300">
                           <span

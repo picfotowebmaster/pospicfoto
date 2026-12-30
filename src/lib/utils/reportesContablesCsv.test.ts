@@ -119,6 +119,7 @@ describe("filasResumenContable con gastos de caja", () => {
     {
       id: "g1",
       sucursal_id: "suc-1",
+      marca_id: "mar-1",
       concepto: "Compra de tinta",
       categoria: "Insumos",
       monto: 30,
@@ -132,6 +133,7 @@ describe("filasResumenContable con gastos de caja", () => {
     {
       id: "g2",
       sucursal_id: "suc-1",
+      marca_id: "mar-1",
       concepto: "Limpieza",
       categoria: null,
       monto: 20,
@@ -145,6 +147,7 @@ describe("filasResumenContable con gastos de caja", () => {
     {
       id: "g3",
       sucursal_id: "suc-1",
+      marca_id: "mar-1",
       concepto: "Gasto anulado",
       categoria: null,
       monto: 99,
@@ -177,6 +180,9 @@ describe("filasResumenContable con gastos de caja", () => {
       meta,
       gastos,
       resumenEfectivo,
+      true,
+      new Map([["suc-1", "Palma"]]),
+      new Map([["mar-1", "Picfoto"]]),
     );
 
     expect(filas).toContainEqual(["Efectivo cobrado", "250.00"]);
@@ -211,6 +217,7 @@ describe("filasResumenContable con gastos de caja", () => {
     expect(filas).toContainEqual(["Gastos de caja del periodo"]);
     expect(filas).toContainEqual([
       "2026-11-10",
+      "Picfoto",
       "Compra de tinta",
       "Insumos",
       "30.00",
@@ -218,18 +225,20 @@ describe("filasResumenContable con gastos de caja", () => {
     ]);
     expect(filas).not.toContainEqual([
       "2026-11-12",
+      "Picfoto",
       "Gasto anulado",
       "",
       "99.00",
       "Jessica Herrera",
     ]);
-    expect(filas).toContainEqual(["Totales", "", "", "50.00", ""]);
+    expect(filas).toContainEqual(["Totales", "", "", "", "50.00", ""]);
   });
 
   it("incluye una sucursal que solo tiene gastos", () => {
     const gastoCuba: GastoCaja = {
       id: "g-cuba",
       sucursal_id: "suc-2",
+      marca_id: "mar-2",
       concepto: "Gasto Cuba",
       categoria: null,
       monto: 15,
@@ -276,12 +285,14 @@ describe("filasResumenContable con gastos de caja", () => {
       gastos,
       meta,
       new Map([["suc-1", "Palma"]]),
+      new Map([["mar-1", "Picfoto"]]),
     );
 
     expect(filas[0]).toEqual(["Reporte contable de corte"]);
     expect(filas).toContainEqual([
       "Fecha",
       "Sucursal",
+      "Marca",
       "Concepto",
       "Categoría",
       "Monto",
@@ -291,6 +302,7 @@ describe("filasResumenContable con gastos de caja", () => {
     expect(filas).toContainEqual([
       "2026-11-12",
       "Palma",
+      "Picfoto",
       "Gasto anulado",
       "",
       "99.00",
@@ -300,6 +312,7 @@ describe("filasResumenContable con gastos de caja", () => {
     expect(filas).toContainEqual([
       "Subtotal",
       "Palma",
+      "Picfoto",
       "",
       "",
       "50.00",
@@ -308,6 +321,7 @@ describe("filasResumenContable con gastos de caja", () => {
     ]);
     expect(filas[filas.length - 1]).toEqual([
       "Totales",
+      "",
       "",
       "",
       "",

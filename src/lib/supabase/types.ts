@@ -421,6 +421,7 @@ export type TipoMovimientoCaja = "gasto" | "retiro" | "ingreso";
 export interface GastoCaja {
   id: string;
   sucursal_id: string;
+  marca_id: string | null;
   concepto: string;
   categoria: string | null;
   monto: number;

@@ -21,6 +21,7 @@ function builder(result: QbResult): MockBuilder {
   for (const metodo of [
     "select",
     "eq",
+    "in",
     "gte",
     "lte",
     "order",
@@ -47,6 +48,7 @@ describe("listarGastosCaja", () => {
         {
           id: "g1",
           sucursal_id: "s1",
+          marca_id: "m1",
           concepto: "Compra de tinta",
           categoria: "Insumos",
           monto: "30.00",
@@ -64,10 +66,11 @@ describe("listarGastosCaja", () => {
     });
     vi.mocked(supabase.from).mockReturnValue(consulta as never);
 
-    const gastos = await listarGastosCaja(rango, "s1");
+    const gastos = await listarGastosCaja(rango, "s1", ["gasto"], "m1");
 
     expect(supabase.from).toHaveBeenCalledWith("gastos_caja");
     expect(consulta.eq).toHaveBeenCalledWith("sucursal_id", "s1");
+    expect(consulta.eq).toHaveBeenCalledWith("marca_id", "m1");
     expect(consulta.gte).toHaveBeenCalledWith("fecha", rango.desde);
     expect(consulta.lte).toHaveBeenCalledWith("fecha", rango.hasta);
     expect(gastos).toHaveLength(1);
@@ -83,6 +86,7 @@ describe("crearGastoCaja", () => {
 
     await crearGastoCaja({
       sucursal_id: "s1",
+      marca_id: "m1",
       concepto: "  Compra de tinta  ",
       categoria: "Insumos",
       monto: 30,
@@ -92,6 +96,7 @@ describe("crearGastoCaja", () => {
     expect(supabase.from).toHaveBeenCalledWith("gastos_caja");
     expect(consulta.insert).toHaveBeenCalledWith({
       sucursal_id: "s1",
+      marca_id: "m1",
       concepto: "Compra de tinta",
       categoria: "Insumos",
       monto: 30,
